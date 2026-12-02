@@ -397,6 +397,10 @@ func caseKindsInFile(t *testing.T, root, rel string, names map[string]string, kn
 //   - Native：`case:` 表示 applyEngineEvent 有 case，`other:` 表示走别的 RPC
 //     路径（文本/错误/完成），`skip:` 表示有意忽略。
 //
+// frozenNativeMain 是已冻结的原生前端的入口文件（相对仓库根）。
+// 该目录有独立 go.mod 与 //go:build frozen_native 标签，不参与主模块构建。
+const frozenNativeMain = "frozen-native/main.go"
+
 // 新增 EventKind 必须在此登记，否则 TestEngineEventKindsRegistered 失败。
 var engineEventRegistry = map[string]struct {
 	TUI    string
@@ -443,7 +447,15 @@ func TestEngineEventKindsRegistered(t *testing.T) {
 		known[def.Value] = true
 	}
 	tuiCases := caseKindsInFile(t, root, "internal/app/tui_event_wire.go", names, known)
-	nativeCases := caseKindsInFile(t, root, "native/main.go", names, known)
+	// frozenNativeDir 已冻结（见 frozen-native/FROZEN.md），不再维护消费层。
+	// 文件缺失时跳过 native 列判定，而不是让穷举守卫因目录搬家而红；
+	// 若文件仍存在（有人恢复该目录），仍照常校验，防止它悄悄漂移。
+	nativeCases := map[string]bool{}
+	nativeFrozen := true
+	if _, err := os.Stat(filepath.Join(root, frozenNativeMain)); err == nil {
+		nativeCases = caseKindsInFile(t, root, frozenNativeMain, names, known)
+		nativeFrozen = false
+	}
 
 	if len(defs) == 0 {
 		t.Fatal("没有扫描到任何 EventKind 常量，穷举守卫失效")
@@ -460,6 +472,9 @@ func TestEngineEventKindsRegistered(t *testing.T) {
 		}
 		if want := registryWantsCase(reg.TUI); want != tuiCases[def.Value] {
 			t.Errorf("事件 %q 的 TUI 登记为 %q，case 存在 = %v，want %v", def.Value, reg.TUI, tuiCases[def.Value], want)
+		}
+		if nativeFrozen {
+			continue // native 前端已冻结，其消费层不再参与判定
 		}
 		wantNativeCase := strings.HasPrefix(reg.Native, "case:")
 		if wantNativeCase != nativeCases[def.Value] {

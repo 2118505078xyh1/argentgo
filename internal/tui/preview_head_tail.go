@@ -77,8 +77,13 @@ func headTailOutputLines(raw string, limit, bodyWidth int, p Palette) []Line {
 			out = append(out, line)
 			continue
 		}
+		kind := outputTokenStyle(outputPlain)
+		if ToolOutputHighlight {
+			kind = classifyOutputLine(text)
+		}
+		style := styledOutputStyle(kind, p.muted(), p)
 		for _, segment := range wrapLimited(text, bodyWidth, 1) {
-			line.Push(Clip(segment, bodyWidth), p.muted())
+			line.Push(Clip(segment, bodyWidth), style)
 		}
 		out = append(out, line)
 	}

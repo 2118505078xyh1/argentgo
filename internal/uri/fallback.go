@@ -13,13 +13,23 @@ import (
 // 未注入 docs handler），可用 fallbackRoot 直接从文件系统读取 docs/<path>。
 // 这让同一份 argent:// 引用在"有注册表"和"无注册表"两种环境下都能工作。
 //
+// fallbackRoot 不为空时，已注册 handler 返回 ErrNotFound 也回退到文件系统：
+// 注册表是进程级全局状态，其中的 handler 可能绑定着另一个根目录（例如
+// 另一个工作目录的 docs/），此时它报"找不到"并不代表 fallbackRoot 下也没有。
+// 只要 fallbackRoot 里真能读到该文件，就以它为准；否则保留原错误。
+//
 // fallbackRoot 为空时退化为普通 Resolve（无文件系统回退）。
 func ResolveWithFallback(raw, fallbackRoot string) (Resource, error) {
 	res, err := ResolveDefault(raw)
 	if err == nil {
 		return res, nil
 	}
-	if !errors.Is(err, ErrUnknownScheme) || fallbackRoot == "" {
+	if fallbackRoot == "" {
+		return Resource{}, err
+	}
+	// 只有"没注册"或"注册了但找不到"才值得去文件系统看一眼；
+	// 格式错误、路径逃逸、handler 内部错误一律原样上报，不能被子目录掩盖。
+	if !errors.Is(err, ErrUnknownScheme) && !errors.Is(err, ErrNotFound) {
 		return Resource{}, err
 	}
 	scheme, path, perr := Parse(raw)

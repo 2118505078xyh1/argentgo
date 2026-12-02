@@ -16,8 +16,11 @@ import (
 // 内嵌的 docs scheme）列出或查看文档，无需记忆 Markdown 文件的完整路径。
 func runDocs(app App, _ context.Context, args []string) int {
 	// 注册 docs scheme（CLI 侧用仓库 docs/；native 二进制可用 go:embed 注入）。
+	// 用 Replace 而非 Register：docRoot() 随工作目录变化，而进程级默认注册表
+	// 只能有一个 docs handler。若这里用 Register，第二次调用会因重复注册而
+	// 静默失败（错误被忽略），后续解析就永远读第一次固化的旧目录。
 	if h, err := uri.NewDocsHandler(os.DirFS(docRoot())); err == nil {
-		_ = uri.RegisterDefault("docs", h)
+		_ = uri.ReplaceDefault("docs", h)
 	}
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 		docsUsage(app.IO.Out)

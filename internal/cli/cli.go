@@ -65,7 +65,7 @@ const firstRunMarkerName = ".onboarded"
 // 末行只提示可运行 init，不自动进入向导——引导不能拦路。
 const (
 	firstRunLoginLine  = "argentgo: 首次运行请先登录：argentgo login openai（也可在配置中设置 apiKey）"
-	firstRunTUILine    = "argentgo: 交互界面请用 argentgo tui 或 argentgo --tui；桌面 GUI 为 argentgo-native"
+	firstRunTUILine    = "argentgo: 交互界面请用 argentgo tui 或 argentgo --tui"
 	firstRunDoctorLine = "argentgo: 运行 argentgo doctor 可自检配置、存储与提供方"
 	firstRunInitLine   = "argentgo: 运行 argentgo init 可交互式初始化（选提供方、配凭据、生成配置并自检）"
 )

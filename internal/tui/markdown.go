@@ -296,10 +296,17 @@ func toolLines(entry Entry, width int, expanded bool, p Palette) []Line {
 			// 只折叠与剩余行数一样多的片段。最后
 			// 一个片段被截断，而不是把任意长的行折叠进
 			// 每个片段，直到限额检查拒绝它们。
+			// 语法着色按整行判定，再让每个折行片段继承该行的类别，
+			// 这样一条长错误被折成多行时整体都保持错误色。
+			kind := outputTokenStyle(outputPlain)
+			if ToolOutputHighlight {
+				kind = classifyOutputLine(row)
+			}
+			style := styledOutputStyle(kind, p.muted(), p)
 			for _, segment := range wrapLimited(row, bodyWidth, limit-shown) {
 				line := NewLine()
 				line.Push("  ", Style{})
-				line.Push(Clip(segment, bodyWidth), p.muted())
+				line.Push(Clip(segment, bodyWidth), style)
 				out = append(out, line)
 				shown++
 			}

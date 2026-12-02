@@ -142,8 +142,12 @@ func TestReasoningPlaceholderOptInDefaultBytes(t *testing.T) {
 	m := New(Config{Locale: "zh"})
 	m.AppendReasoning("SECRET-PHRASE inspect the parser.")
 	folded := frameText(m, 100, 24)
-	if !strings.Contains(folded, "SECRET-PHRASE") {
-		t.Fatalf("default folded frame lost the R33 summary phrase:\n%s", folded)
+	// 折叠态只说「已思考 X」，不再泄露思考正文（见 reasoningSummaryLine）。
+	if strings.Contains(folded, "SECRET-PHRASE") {
+		t.Fatalf("default folded frame must not leak the reasoning body:\n%s", folded)
+	}
+	if !strings.Contains(folded, "已思考") {
+		t.Fatalf("default folded frame lost the duration header:\n%s", folded)
 	}
 	if strings.Contains(folded, "◇ 思考…") {
 		t.Fatalf("default frame must not show the opt-in placeholder:\n%s", folded)

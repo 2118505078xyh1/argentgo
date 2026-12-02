@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"example.com/argentgo/internal/llm"
 	"example.com/argentgo/internal/proc"
+	"example.com/argentgo/internal/redact"
 )
 
 // 步骤与运行状态。
@@ -392,7 +392,7 @@ func checkRetryHint(step Step, output string) string {
 	}
 	var b strings.Builder
 	b.WriteString("[verify: " + label + "] FAIL")
-	if clean := llm.RedactText(strings.TrimSpace(output)); clean != "" {
+	if clean := redact.Text(strings.TrimSpace(output)); clean != "" {
 		b.WriteString("\n" + diagnosticTail(clean, maxCheckAnchorOutput))
 	}
 	b.WriteString("\ndo not re-run the same check unchanged; adjust the code first.")

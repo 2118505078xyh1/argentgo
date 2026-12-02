@@ -8,7 +8,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"example.com/argentgo/internal/hooks"
 	"example.com/argentgo/internal/llm"
 )
 
@@ -25,22 +24,6 @@ func TestHookContextInjectedBeforeFirstRequest(t *testing.T) {
 	runner := &Runner{Opts: Options{Model: "m", Chatter: chat, Tools: &fakeTools{}}}
 	if _, err := runner.Run(WithHookContextQueue(context.Background(), q), "hi"); err != nil {
 		t.Fatalf("run: %v", err)
-	}
-}
-
-// TestAddHookOutcomesReadsOutcomeField 确认队列直接消费 hooks.Outcome.AdditionalContext 字段，
-// 空字段被忽略，非空字段按事件顺序保留。
-func TestAddHookOutcomesReadsOutcomeField(t *testing.T) {
-	q := &HookContextQueue{}
-	q.AddHookOutcomes([]hooks.Outcome{
-		{AdditionalContext: "第一条"},
-		{AdditionalContext: ""},
-		{AdditionalContext: "第二条"},
-	})
-	got := q.drain()
-	want := []string{"第一条", "第二条"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("contexts = %v, want %v", got, want)
 	}
 }
 

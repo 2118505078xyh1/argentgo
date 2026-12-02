@@ -272,6 +272,12 @@ func (m *Model) statusMessageLocked() (string, Style) {
 	message := ""
 	style := m.palette.muted()
 	now := m.now()
+	// 待审批优先于一切：审批会阻塞运行，用户必须立刻看到并处理。
+	// 没有这一项时，审批卡只能在 transcript 里被动发现——
+	// 用户正在往上翻历史时完全看不见它。
+	if m.pending != nil {
+		return m.approvalStatusLocked(), m.palette.warning()
+	}
 	if notice, ok := m.notices.Current(now); ok && notice.Text != "" {
 		message = notice.Text
 		switch notice.Severity {
@@ -283,11 +289,37 @@ func (m *Model) statusMessageLocked() (string, Style) {
 	} else if m.status != "" && now.Sub(m.statusAt) < 6*time.Second {
 		message = m.status
 	} else if m.working {
+		// 工作态：常驻报出 Ctrl+C 会中止当前运行，避免用户以为它会退出程序。
+		// 同时给出本轮已用时间——长任务里这是唯一能判断"还在动还是卡住了"
+		// 的实时信号。
 		message = spinnerFrame(m.tickLocked()) + " " + text(m.locale, "working")
+		if !m.convStartAt.IsZero() {
+			message += " " + formatDuration(now.Sub(m.convStartAt))
+		}
+		message += " · " + tuiText(m.locale, "ctrl_c_stop")
+	} else if !m.quitArmedAt.IsZero() && now.Sub(m.quitArmedAt) <= quitConfirmWindow {
+		// 已武装退出：把倒计时窗口内可用什么键写完。
+		message = tuiText(m.locale, "quit_armed")
+		style = m.palette.warning()
 	} else {
-		message = text(m.locale, "ready")
+		// 空闲：报出 Ctrl+C 的另一个语义，两个状态不会让用户猜。
+		message = text(m.locale, "ready") + " · " + tuiText(m.locale, "ctrl_c_quit")
 	}
 	return message, style
+}
+
+// approvalStatusLocked 生成待审批时的状态行文字：动作、工具名与可用按键。
+// 超过一个待审批时额外报出排队数，避免用户以为只有一个。
+func (m *Model) approvalStatusLocked() string {
+	name := m.pending.name
+	if name == "" {
+		name = "?"
+	}
+	text := tuiTextf(m.locale, "approval_pending", name)
+	if extra := len(m.approvalQueue); extra > 0 {
+		text += " " + tuiTextf(m.locale, "approval_queue", extra)
+	}
+	return text
 }
 
 func (m *Model) statusRuleLocked(width int) Line {
@@ -602,6 +634,7 @@ func (m *Model) entryCacheKeyLocked(entry Entry, index, width int) entryCacheKey
 		locale:            m.locale,
 		detail:            entry.Detail,
 		errorExpanded:     m.errorExpandedAt(index),
+		findQuery:         m.findQuery,
 	}
 }
 
@@ -656,6 +689,13 @@ func (m *Model) bodyLinesLocked(width int) []Line {
 			m.entryCache = append(m.entryCache, slot)
 		}
 		out = append(out, lines...)
+	}
+	if m.findQuery != "" {
+		// 高亮只在最终行上套用，绝不写回 entryCache：
+		// 缓存永远保存无高亮的原始行。
+		for i := range out {
+			out[i] = m.applyFindHighlight(out[i])
+		}
 	}
 	return out
 }
@@ -762,40 +802,14 @@ func (m *Model) attemptLinesLocked(entry Entry, width int) []Line {
 	return []Line{line}
 }
 
-// reasoningSummaryMaxCells 限制提取的短语，使单个思考行
-// 保持紧凑；reasoningMinPhraseCells 丢弃过短的首句
-// （"Ok."），改用后面更有信息量的文本。
-const (
-	reasoningSummaryMaxCells = 48
-	reasoningMinPhraseCells  = 8
-)
-
-// thinkingLabel 把 i18n 查找放在 reasoningSummaryLine 之外，后者的第一个
-// 参数有意遮蔽了包级 text() 辅助函数。
-func thinkingLabel(locale string) string { return text(locale, "thinking") }
-
-// reasoningPhrase 把一个推理块扁平化为一个简短的关键短语：第一个
-// 实质性的句子（或在没有合格句子时取整个扁平化文本），
-// 用省略号截断到 max 个单元格。Truncate/Clip 感知字素，因此
-// CJK 文本和 emoji 绝不会在 rune 中间被切开。
-func reasoningPhrase(raw string, max int) string {
-	flat := collapseSpace(raw)
-	if flat == "" || max <= 0 {
-		return ""
-	}
-	if end := strings.IndexAny(flat, ".!?。！？;；"); end > 0 {
-		if first := flat[:end]; TextWidth(first) >= reasoningMinPhraseCells {
-			flat = first
-		}
-	}
-	return Truncate(flat, max)
-}
-
 // ReasoningPlaceholder 是折叠思考占位渲染的 opt-in 开关，默认关闭，
 // 使 R33 的单行摘要帧（"◇ 思考:短语·时长"）逐字节保持不变。打开后
 // 折叠的思考块显示一行暗色的 "◇ 思考…" 占位，摘要短语不再泄漏。
 // 保留为包变量，方便后续接到 CLI 标志或配置而无需改动渲染器。
 var ReasoningPlaceholder = false
+
+// thinkingLabel 返回折叠思考块使用的本地化标签。
+func thinkingLabel(locale string) string { return text(locale, "thinking") }
 
 // reasoningPlaceholderLine 渲染折叠思考块的占位行：仅由 reasonMark、
 // 本地化标签和省略号组成，整行使用 dim 暗色样式。Style 没有 italic 位，
@@ -807,45 +821,60 @@ func reasoningPlaceholderLine(locale string, width int, p Palette) Line {
 	return clipLine(line, width)
 }
 
-// reasoningSummaryLine 把任意量的思考文本渲染为恰好一行：
-// 活动行显示 spinner 和省略号，已完成行显示经过的
-// 时长。先测量固定装饰，使短语得到剩余的
-// 单元格，并把整行裁剪到宽度。签名保证
-// 只返回一个 Line，因此很长的推理绝不会重排记录布局。
+// reasoningSummaryLine 把任意量的思考文本渲染为恰好一行。
+//
+// 形状对齐主流 harness 的折叠思考块：
+//
+//	Thought for 678ms · 5 more lines
+//
+// 活动行用 spinner 代替时长（
+//
+//	Thought for 1.2s …
+//
+// ），时长与行数都来自真实计时与真实行数，不编造。折叠时不再
+// 泄漏思考正文的首句：摘要短语在折叠态没有意义（用户要的是“思考了
+// 多久、还有多少”），而展开态由 reasoningExpandedLines 显示全文。
+//
+// totalLines 是思考文本的真实行数，用来计算“还有 N 行”；传 0 时不显示
+// 行数尾巴，保留与旧调用方的兼容。
 func reasoningSummaryLine(text string, elapsed time.Duration, width int, done bool, locale string, p Palette) Line {
 	line := NewLine()
 
-	spinner := ""
+	label := tuiTextf(locale, "reasoning_thought_for", formatDuration(elapsed))
+
+	var tail string
 	if !done {
-		// 从 elapsed 推导帧使此函数保持纯（无 tick
-		// 参数），同时仍能随调用方时钟推进而动画化。
-		spinner = spinnerFrame(int(elapsed/(120*time.Millisecond))) + " "
-	}
-	tail := " …"
-	if done {
-		tail = " · " + formatDuration(elapsed)
+		// 活动态：时长会继续增长，尾巴用省略号表示未完。
+		tail = " …"
+	} else if more := foldedLineCount(text); more > 1 {
+		// 只有一行时不报“还有 1 行”：那是噪声，不是信息。
+		key := "reasoning_more_lines"
+		if more == 1 {
+			key = "reasoning_more_line"
+		}
+		tail = " · " + tuiTextf(locale, key, more)
 	}
 
-	label := thinkingLabel(locale)
-	prefix := spinner + reasonMark + label + ":"
-	budget := width - TextWidth(prefix) - TextWidth(tail)
-	if budget < 0 {
-		budget = 0
+	spinner := ""
+	if !done {
+		// 从 elapsed 推导帧使此函数保持纯（无 tick 参数），
+		// 同时仍能随调用方时钟推进而动画化。
+		spinner = spinnerFrame(int(elapsed/(120*time.Millisecond))) + " "
 	}
-	summary := reasoningPhrase(text, minInt(reasoningSummaryMaxCells, budget))
 
 	if spinner != "" {
 		line.Push(spinner, p.muted())
 	}
 	line.Push(reasonMark, p.reasoning())
 	line.Push(label, p.muted())
-	if summary != "" {
-		line.Push(":", p.muted())
-		line.Push(" ", Style{})
-		line.Push(summary, p.dim())
-	}
 	line.Push(tail, p.muted())
 	return clipLine(line, width)
+}
+
+// foldedLineCount 返回折叠后隐藏的思考行数，使“还有 N 行”与展开后
+// 实际多出来的行数一致（按真实换行切分，不按字节）。
+func foldedLineCount(text string) int {
+	return len(splitResultLines(text))
 }
 
 func (m *Model) reasoningLines(entry Entry, width int) []Line {

@@ -209,6 +209,12 @@ type Options struct {
 	// Emit 接收运行中的每一个可观察步骤。Emit 为 nil 是可以的。
 	Emit func(Event)
 
+	// NestedHint 把工作区根与工具触及的路径投影为一条嵌套指令提醒
+	// （“这些 AGENTS.md 适用于你刚用过的路径”）。发现哪些文件适用需要读
+	// 文件系统，那是装配层的职责：app 注入 memory.NestedInstructionHint，
+	// 使 agent 不必为了生成一条字符串而依赖扩展层。nil 时不注入。
+	NestedHint NestedHintFunc
+
 	// Checkpoint 在包含变更型工具调用的批次之前被调用一次，同步执行，
 	// 且在该批次中任何工具运行之前。会话层在这里记录轮次前的字节和摘要。
 	// nil 钩子不改变循环行为；EventCheckpointReady 仍会被发出。

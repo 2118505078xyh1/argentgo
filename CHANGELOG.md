@@ -23,6 +23,25 @@
 - hook `additionalContext` 端到端注入下一轮上下文；MCP 工具输出注入扫描（`ARGENT_MCP_INJECTION_SCAN`）；`exit_plan` 计划审批循环（`ARGENT_PLAN_MODE`）；三协议流中断非流式回补（`ARGENT_STREAM_RECOVERY`）。
 - 可靠性加固：server 四处 fire-and-forget goroutine 补 panic 恢复、agent `callTool` panic 边界、JSONL `Close()` fsync 不丢尾（干净退出不丢尾、崩溃恢复语义不变）。
 
+**前端收敛：TUI 成为唯一前端（R44）**
+- MyGo 原生桌面前端冻结到 `frozen-native/`：独立 module（自带 `go.mod`）、`//go:build frozen_native` 标签、不参与发布构建。理由是两套渲染模型零复用导致同一 UI 决策要做两遍（`approval_diff.go` 614 行复刻 TUI 的 diff、`error_notice.go` 复刻 `error_visibility.go`、`locale.go` 是第二套英文表），且它是唯一引入第三方依赖的地方。冻结后**主模块 `go.mod` 零 `require`**，仓库回到真正的 stdlib-only。`argentgo gui` 保留但改为提示已冻结并指向 `argentgo tui`；`--rpc` / `--serve` / `acp` 作为无头传输继续维护。发布包只含 `argentgo.exe`。
+- 架构守卫加固：archguard 新增「内核不得 import 前端/传输/装配」规则（`session`/`tools`/`security`/`agent`/`llm`/`config` → `tui`/`server`/`app`/`cli`），并用 `TestLayerRulesRejectKernelToFrontend` 证明规则非空转；新增 `tui → llm` 禁令。
+- 事件投影守卫：`TestAgentEventFieldsAreAccountedFor` 反射遍历 `agent.Event` 每个字段，要求显式声明「投影到哪个 tui 字段」或「为何不投影」，新增字段未做决定即红；`TestAgentEventProjectionCarriesFields` 对每条映射做真实搬运验证（抓「字段名对了但投影里忘了赋值」）。
+- 依赖解环：脱敏下沉为 `internal/redact` 叶子包（`tui` 不再依赖线协议层）；`agent` 不再 import `hooks`（删掉无生产调用方的 `AddHookOutcomes`）与 `memory`（改为 `Options.NestedHint` 函数值注入，实现由 app 提供）；原语门禁补充识别函数值注入，避免正确接线被误判为未接线。
+
+**TUI 交互可发现性（R45）**
+- 常驻状态行补齐三件事，都是「用户不猜」：待审批时优先显示 `! 待批准：<工具> · y 允许 / n 拒绝 / a 仅此调用` 并带排队数（审批阻塞运行，此前只躺在 transcript 里，往上翻历史就完全看不见）；工作态显示 `⠹ working 2m14s · Ctrl+C 中止`、空闲态显示 `ready · Ctrl+C 退出`（两种语义完全不同，此前只能靠记忆）；退出已武装时状态行转为警告色并提示再按一次。
+- 审批弹窗保持警告色边框，居中覆盖正文，左右两侧历史仍可读。
+- transcript 内搜索 `/find <关键词>`：大小写不敏感匹配正文/工具名/参数/输出/详情，命中行反显高亮，`F3` / `Shift+F3` 在命中间前后跳转并回绕，状态行报出「第 N/M 处」。高亮只作用于渲染层且参与缓存键（`entryCacheKey.findQuery`），绝不写回 `entryCache`，也不改变会话内容；清空搜索后帧字节回到未搜索版本。
+- 工具输出轻量着色（`ToolOutputHighlight`，默认开启）：只识别编译器定位前缀（`f.go:12:3:`）、行首 error/panic/fatal/FAIL、warning/deprecated、ok/PASS/✓ 与差异 `+`/`-` 行，其余行逐字节不变，无颜色模式下全部退化为空样式。判定顺序从具体到宽泛，`---`/`+++` 差异文件头不当作增删行。
+- 消息流里的运行信号保持不变（`⠹ ◐ bash(go test ./...) · 2.1s …` 仍在 transcript 内），常驻状态行不重复该信号。
+- 窗口缩放的 reflow 补上断言：`entryCacheKey.width` 保证宽度变化必然重排（此前只测了缓冲区重绘），并验证窄宽下行数更多、每行不溢出、重排后搜索高亮仍正确。
+
+**可靠性加固（R44）**
+- `uri` 默认注册表的 docs handler 改为可替换：此前 `RegisterDefault` 拒绝重复注册、错误被 `_ =` 吞掉，导致同一进程内换过工作目录后 `docs show` 永久读旧目录（`doctor` 之后再 `docs show` 即可复现）。`ResolveWithFallback` 同时补上「已注册 handler 返回 ErrNotFound 也回退文件系统」的分支，不再把「另一个根目录里找不到」当成「这里也没有」。
+- `update` 的 `truncateRunes` 补齐 `max <= 0` 边界：`runes[:max]` 在负下标处 panic，而更新通知正文来自远端发布说明，属外部输入路径。
+- native 状态栏统计（思考强度 / 上下文占用 / 缓存命中 / TTFT / tok/s / 花费）落地，数据缺失的项按序省略、不显示假数字；本轮计时字段改在 `win.Update` 内写入，避免 delta 回调在 bridge reader goroutine 上碰 UI 状态。
+
 **killi 研究迁移（2026-11-23，来源与逐项提交号见 `docs/STATUS.md`）**
 - 资源边界：`read` 超大文件拒绝、`web_fetch` 二进制响应零下载、钩子超时终止整棵子进程树（含 Windows 作业对象顺序修复）。
 - 缓存纪律：prompt 预算 CI 护栏、`ARGENT_LOOP_DETECTION` 接线、`ARGENT_SUBAGENT_SHARED_PROMPT`（子代理复用父级 system 前缀）。

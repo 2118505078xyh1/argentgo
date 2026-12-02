@@ -798,8 +798,12 @@ func Execute(ctx context.Context, stdio cli.IO, res Resolved, sess *session.Sess
 		MaxParallel:   res.MaxParallel,
 		Root:          res.Root,
 		System:        trustedSystem,
-		Chatter:       res.Chatter,
-		Tools:         runner,
+		// 嵌套指令提醒：agent 只负责收集路径，发现哪些 AGENTS.md 适用需要
+		// 读文件系统，因此由这里注入。传 nil 也能编译并运行（只是不提醒），
+		// 所以 agent 不必 import internal/memory。
+		NestedHint: memory.NestedInstructionHint,
+		Chatter:    res.Chatter,
+		Tools:      runner,
 		// 字节回放候选：nil 时三个字段为零值，agent 首请求走逐字节不变的普通 Chat。
 		ReplayBody:     replayBodyOf(replay),
 		ReplayModel:    replayModelOf(replay),

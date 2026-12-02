@@ -265,6 +265,8 @@ func (m *Model) appendReasoningLocked(text string) {
 // 预先填好这两个字段可避免首帧才打时间戳导致"0ms"。duration<=0 时退回旧行为
 // （首帧计时），因此没有计时的推理事件帧字节不变。调用方须持有 m.mu。
 func (m *Model) appendReasoningWithDurationLocked(text string, duration time.Duration) {
+	// 先 flush 已缓冲的回答文本：思考是在回答之后到达的（旧路径），
+	// 不能把它合进上一轮的 assistant 块。
 	m.flushStreamLocked()
 	if n := len(m.entries); n > 0 && m.entries[n-1].Kind == EntryReasoning {
 		m.entries[n-1].Text += text
@@ -274,7 +276,19 @@ func (m *Model) appendReasoningWithDurationLocked(text string, duration time.Dur
 			entry.thinkingEnd = m.now() // 固定结束时刻，之后不再随帧变化
 			entry.thinkingAt = entry.thinkingEnd.Add(-duration)
 		}
-		m.entries = append(m.entries, entry)
+		// 关键：思考块必须排在它所属的回答之前。流式路径下，llm 会先发
+		// reasoning delta、后发 text delta，因此自然有序；但若先到了回答
+		// （例如回合末整块补发、或 provider 不流式推理），直接 append 会让
+		// 思考显示在回答下面，与模型真实输出顺序相反。
+		//
+		// 这里把它插到尾部那条 live 回答之前；没有 live 回答时就是普通 append。
+		if n := len(m.entries); n > 0 && m.entries[n-1].live && m.entries[n-1].Kind == EntryAssistant {
+			m.entries = append(m.entries, Entry{})
+			copy(m.entries[n:], m.entries[n-1:])
+			m.entries[n-1] = entry
+		} else {
+			m.entries = append(m.entries, entry)
+		}
 	}
 	m.version++
 	m.markDirtyLocked()
@@ -472,6 +486,8 @@ func (m *Model) beginConversationLocked() {
 	}
 	m.convStartAt = m.now()
 	m.convOutTokens = 0
+	m.convToolCounts = nil
+	m.convAnyTool = false
 	m.convDone = false
 	m.convFinalized = false
 }
@@ -484,24 +500,71 @@ func (m *Model) MarkConversationDone() {
 	m.mu.Unlock()
 }
 
-// finalizeConversationLocked 追加整轮对话的唯一统计行。调用方持有 m.mu。
-// 守卫：没有打点、对话未结束、时钟没有前进、没有输出 token 或模型名为空
-// 时都不产生记录，因此异常回合不会留下一行 NaN 或半截信息。
+// finalizeConversationLocked 追加整轮对话的唯一收尾行。调用方持有 m.mu。
+//
+// 内容是动作摘要而不是模型/速度：用户关心的是“这一轮到底做了什么”，
+// 而不是自己用的是哪个模型、跑了多快。形状：
+//
+//	Ran 70 commands, read 2 files, edited 2 files · 4.1s
+//
+// 没调过任何工具时不产生这一行（纯问答不需要“Ran 0 commands”）。
 func (m *Model) finalizeConversationLocked() {
 	if m.convFinalized || m.convStartAt.IsZero() || !m.convDone {
 		return
 	}
-	elapsed := m.now().Sub(m.convStartAt)
-	if elapsed <= 0 || m.convOutTokens <= 0 || m.model == "" {
+	if !m.convAnyTool {
+		// 纯对话：不刷一条动作摘要。但仍标记已结算，避免下轮重复判定。
+		m.convFinalized = true
 		return
 	}
-	rate := math.Min(float64(m.convOutTokens)/elapsed.Seconds(), maxTokenRate)
-	line := m.model + " · " + formatDuration(elapsed) + " · " + formatTokenRate(rate)
+	elapsed := m.now().Sub(m.convStartAt)
+	summary := m.convActionSummary()
+	if summary == "" {
+		m.convFinalized = true
+		return
+	}
+	if elapsed > 0 {
+		summary += " · " + formatDuration(elapsed)
+	}
 	m.flushStreamLocked()
-	m.entries = append(m.entries, Entry{Kind: EntryStats, Text: line})
+	m.entries = append(m.entries, Entry{Kind: EntryStats, Text: summary})
 	m.version++
 	m.markDirtyLocked()
 	m.convFinalized = true
+}
+
+// convActionSummary 把本轮的工具计数渲染成一句动作摘要。
+//
+// 只列出现过的类别，按固定顺序排列（跑命令 → 读文件 → 改文件 → 搜索 → 其他），
+// 使同一组动作总是产生同一句话——可预测性比“智能排序”更重要。
+// 计数为 0 的类别不出现；英文单复数分开处理。
+func (m *Model) convActionSummary() string {
+	if len(m.convToolCounts) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, cat := range toolSummaryOrder {
+		if n := m.convToolCounts[cat.key]; n > 0 {
+			parts = append(parts, tuiTextf(m.locale, pluralKey(cat.phrase, n), n))
+		}
+	}
+	// 未归类的工具（未知 MCP 工具等）合并为一句“用了 N 次工具”，
+	// 避免把任意工具名直接写进界面。
+	if n := m.convToolCounts[toolSummaryOther]; n > 0 {
+		parts = append(parts, tuiTextf(m.locale, pluralKey("summary_other_tools", n), n))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ")
+}
+
+// pluralKey 在 n != 1 时选复数变体。中文两栏同值，因此对 zh 无影响。
+func pluralKey(base string, n int) string {
+	if n == 1 {
+		return base
+	}
+	return base + "_pl"
 }
 
 // EndTurn 结束正在进行的回合。非 nil 错误变成一条通知。
@@ -522,4 +585,51 @@ func (m *Model) EndTurn(err error) {
 	}
 	m.version++
 	m.markDirtyLocked()
+}
+
+// toolSummaryOther 是「未归类工具」的计数键。
+const toolSummaryOther = "other"
+
+// toolSummaryCategory 把一个工具名归入收尾摘要的一类，并给出该类的中英文案。
+type toolSummaryCategory struct {
+	key    string
+	phrase string // tuiTextf 的 key，%d 会被替换为次数
+}
+
+// toolSummaryOrder 固定摘要里类别的出现顺序：先说他做了什么动作，
+// 再说看了什么、改了什么。顺序稳定，同一组动作总是同一句话。
+var toolSummaryOrder = []toolSummaryCategory{
+	{key: "command", phrase: "summary_commands"},
+	{key: "read", phrase: "summary_read_files"},
+	{key: "edit", phrase: "summary_edited_files"},
+	{key: "search", phrase: "summary_searches"},
+}
+
+// classifyToolForSummary 把工具名映射到摘要类别。未知工具归入 other，
+// 使新增的 MCP 工具不需要改这张表也能被计数。
+func classifyToolForSummary(name string) string {
+	switch name {
+	case "bash", "shell", "powershell", "run", "exec":
+		return "command"
+	case "read", "read_file", "view":
+		return "read"
+	case "edit", "write", "multi_edit", "apply_patch", "patch", "create", "delete":
+		return "edit"
+	case "grep", "find", "ls", "glob", "search", "codegraph_query":
+		return "search"
+	default:
+		return toolSummaryOther
+	}
+}
+
+// countConversationTool 把一次工具调用计入本轮摘要。调用方须持有 m.mu。
+func (m *Model) countConversationTool(name string) {
+	if name == "" {
+		return
+	}
+	if m.convToolCounts == nil {
+		m.convToolCounts = make(map[string]int, len(toolSummaryOrder)+1)
+	}
+	m.convToolCounts[classifyToolForSummary(name)]++
+	m.convAnyTool = true
 }

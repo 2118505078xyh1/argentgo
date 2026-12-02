@@ -104,7 +104,14 @@ func singleLine(text string) string {
 
 // truncateRunes 将文本缩短到最多 max 个 rune，若被截断则
 // 去掉末尾空格并附加省略号。它对多字节 rune 安全。
+//
+// max <= 0 返回空串：否则 runes[:max] 会因负下标 panic。
+// 调用方传入的常量目前都为正，但这是导出路径（更新通知正文来自远端
+// 发布说明）上唯一一处切片，让边界行为对未来的调用方也是安全的。
 func truncateRunes(text string, max int) string {
+	if max <= 0 {
+		return ""
+	}
 	if utf8.RuneCountInString(text) <= max {
 		return text
 	}

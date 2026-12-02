@@ -52,7 +52,8 @@ func TestFirstRunGuideShowsWhenUnconfigured(t *testing.T) {
 			t.Errorf("stderr 缺少引导行 %q: %q", line, got)
 		}
 	}
-	for _, needle := range []string{"login openai", "argentgo-native", "argentgo doctor"} {
+	// 原生前端已冻结，引导不再提 argentgo-native；改为断言 tui 入口可见。
+	for _, needle := range []string{"login openai", "argentgo tui", "argentgo doctor"} {
 		if !strings.Contains(got, needle) {
 			t.Errorf("stderr 缺少关键字 %q: %q", needle, got)
 		}

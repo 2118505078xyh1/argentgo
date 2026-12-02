@@ -51,18 +51,21 @@ func TestReasoningSummaryLineIsAlwaysOneRow(t *testing.T) {
 	}
 }
 
-func TestReasoningSummaryExtractsFirstSentence(t *testing.T) {
+// TestReasoningSummaryHidesBodyWhenFolded 锁定折叠态的新契约：
+// 摘要行只说「思考了多久、还有多少行」，不再泄漏思考正文的首句。
+// 正文由展开态显示（reasoningExpandedLines）。
+func TestReasoningSummaryHidesBodyWhenFolded(t *testing.T) {
 	p := summaryTestPalette(t)
 	line := reasoningSummaryLine(
 		"We need to check the parser. Then we will fix the failing test.",
 		time.Second, 80, true, "en", p,
 	)
 	got := line.Text()
-	if !strings.Contains(got, "We need to check the parser") {
-		t.Fatalf("first sentence missing: %q", got)
+	if strings.Contains(got, "We need to check the parser") || strings.Contains(got, "Then we will fix") {
+		t.Fatalf("folded summary must not leak the body: %q", got)
 	}
-	if strings.Contains(got, "Then we will fix") {
-		t.Fatalf("summary leaked past the first sentence: %q", got)
+	if !strings.Contains(got, "Thought for 1.0s") {
+		t.Fatalf("duration header missing: %q", got)
 	}
 }
 
@@ -73,18 +76,18 @@ func TestReasoningSummaryIgnoresTooShortLead(t *testing.T) {
 		time.Second, 80, true, "en", p,
 	)
 	got := line.Text()
-	if !strings.Contains(got, "Need to inspect") {
-		t.Fatalf("short lead was not skipped: %q", got)
+	if strings.Contains(got, "Need to inspect") || strings.Contains(got, "Ok.") {
+		t.Fatalf("folded summary must not leak the body: %q", got)
 	}
 }
 
 func TestReasoningSummaryIsCJKAndUTF8Safe(t *testing.T) {
 	p := summaryTestPalette(t)
 	short := reasoningSummaryLine("我们需要检查解析器。然后再修复失败的测试。", time.Second, 40, true, "zh", p)
-	if !strings.Contains(short.Text(), "我们需要检查解析器") {
-		t.Fatalf("CJK first sentence missing: %q", short.Text())
+	if strings.Contains(short.Text(), "我们需要检查解析器") {
+		t.Fatalf("folded summary must not leak the body: %q", short.Text())
 	}
-	if !strings.Contains(short.Text(), "思考") {
+	if !strings.Contains(short.Text(), "已思考") {
 		t.Fatalf("zh-CN label missing: %q", short.Text())
 	}
 
@@ -120,12 +123,13 @@ func TestReasoningSummaryStates(t *testing.T) {
 	live := reasoningSummaryLine("checking the parser", 240*time.Millisecond, 80, false, "en", p)
 	done := reasoningSummaryLine("checking the parser", 1500*time.Millisecond, 80, true, "en", p)
 
+	// 折叠态的形状：◇ Thought for <duration>，活动行以 … 结尾。
 	for _, line := range []Line{live, done} {
-		if !strings.Contains(line.Text(), "◇ thinking") {
+		if !strings.Contains(line.Text(), "◇ Thought for") {
 			t.Fatalf("reasoning header missing: %q", line.Text())
 		}
-		if !strings.Contains(line.Text(), "checking the parser") {
-			t.Fatalf("summary missing: %q", line.Text())
+		if strings.Contains(line.Text(), "checking the parser") {
+			t.Fatalf("folded summary must not leak the reasoning body: %q", line.Text())
 		}
 	}
 	if !strings.Contains(live.Text(), "…") {
@@ -137,7 +141,7 @@ func TestReasoningSummaryStates(t *testing.T) {
 	if strings.Contains(done.Text(), "…") {
 		t.Fatalf("completed row still has ellipsis: %q", done.Text())
 	}
-	if !strings.Contains(done.Text(), "·") || !strings.Contains(done.Text(), "1.5s") {
+	if !strings.Contains(done.Text(), "1.5s") {
 		t.Fatalf("completed row missing duration: %q", done.Text())
 	}
 }
@@ -179,7 +183,7 @@ func TestReasoningLinesReflectsWorkingState(t *testing.T) {
 	if !strings.Contains(live, "…") {
 		t.Fatalf("working reasoning should be in progress: %q", live)
 	}
-	if !strings.Contains(done, "·") {
+	if !strings.Contains(done, "Thought for") {
 		t.Fatalf("finished reasoning should show elapsed: %q", done)
 	}
 }

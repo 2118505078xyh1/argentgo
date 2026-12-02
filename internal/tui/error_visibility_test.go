@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/argentgo/internal/llm"
+	"example.com/argentgo/internal/redact"
 )
 
 func TestStreamErrorEntryBuildsRedactedBoundedNotice(t *testing.T) {
 	detail := "sse reset; key=sk-proj-abcdefghijklmnop"
-	entry := StreamErrorEntry(detail, llm.RedactText)
+	entry := StreamErrorEntry(detail, redact.Text)
 
 	if entry.Kind != EntryNotice {
 		t.Fatalf("kind = %v, want EntryNotice", entry.Kind)

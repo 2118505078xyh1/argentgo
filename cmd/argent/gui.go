@@ -24,7 +24,23 @@ func isGUIRequest(args []string) bool {
 	return len(args) > 0 && args[0] == "gui"
 }
 
-func runGUI(stdio cli.IO, args []string) int {
+// runGUI 拒绝启动已冻结的原生桌面前端。
+//
+// 原生前端不再随发布构建（见 frozen-native/FROZEN.md），因此这里给出明确
+// 指引而不是报 "binary not found"——后者会让用户以为是自己装漏了文件。
+// 冻结前的完整实现保留在 runGUIFrozen，供日后恢复时参考。
+func runGUI(stdio cli.IO, _ []string) int {
+	fmt.Fprintln(stdio.Err, "argentgo gui: 原生桌面前端已冻结，不再随发布构建。")
+	fmt.Fprintln(stdio.Err, "  请用 `argentgo tui` 打开全屏终端界面。")
+	fmt.Fprintln(stdio.Err, "  需要 GUI 集成时可用 `argentgo --serve`（HTTP/SSE）或 `argentgo --rpc`（JSON-RPC）自行接前端。")
+	return 2
+}
+
+// runGUIFrozen 是冻结前的实现，保留以便日后恢复 GUI 时参考。
+// 恢复步骤见 frozen-native/FROZEN.md。
+//
+// 当前没有任何调用方；原语门禁只检查导出函数，因此它不会被判为未接线。
+func runGUIFrozen(stdio cli.IO, args []string) int {
 	// main 在前导 `gui` 子命令处分派到这里；只剥离那个
 	// 标记。过滤每个 `gui`/`--gui` 参数会吞掉提示词
 	// 并静默忽略 GUI 解析器应拒绝的标志。

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"example.com/argentgo/internal/llm"
+	"example.com/argentgo/internal/redact"
 )
 
 // DefaultAddr 是 Config.Addr 为空时使用的回环地址。
@@ -454,7 +455,7 @@ func (h *handler) prompt(w http.ResponseWriter, r *http.Request) {
 // 凭据。用分类器使用的同一套 llm 策略脱敏，使状态码和
 // 体对什么是可安全披露的保持一致。
 func wireErrorText(err error) string {
-	return llm.RedactError(err)
+	return redact.Error(err)
 }
 
 // promptFailureStatus 把真正的流前 runner 失败映射到 HTTP

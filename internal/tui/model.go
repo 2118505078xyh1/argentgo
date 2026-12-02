@@ -164,6 +164,9 @@ type entryCacheKey struct {
 	// 点击展开后旧缓存行不会继续显示折叠版。
 	detail        string
 	errorExpanded bool
+	// findQuery 让 transcript 搜索的匹配高亮参与缓存失效：改了搜索词，
+	// 旧缓存行不能继续显示上一轮的高亮。
+	findQuery string
 }
 
 // entryCacheSlot 是与 Model.entries 按下标对齐的一个已渲染条目。
@@ -285,13 +288,27 @@ type Model struct {
 	turnOutTokens    int
 	turnStatsPending bool
 	// 整轮对话统计：从用户消息发出到最终回复结束，只追加一行
-	// （模型 · 本轮用时 · 平均速度）。回合内的多次模型调用不再
-	// 各自出一行。
+	// 动作摘要（如 "Ran 70 commands, read 2 files, edited 2 files"）。
+	// 回合内的多次模型调用不再各自出一行。
 	convStartAt   time.Time
 	convOutTokens int
 	convDone      bool
 	convFinalized bool
-	expanded      bool
+	// convToolCounts 按工具类名累计本轮调用次数，用来生成收尾的动作摘要。
+	// 只在对话开始时清零，因此它天然是「本轮」的统计。
+	convToolCounts map[string]int
+	// convAnyTool 标记本轮是否真的调过工具。没调过工具时不显示
+	// 动作摘要——“Ran 0 commands” 是噪声。
+	convAnyTool bool
+	expanded    bool
+
+	// findQuery 是 transcript 内搜索的当前关键词。空串表示未搜索，
+	// 此时渲染路径完全不变。
+	findQuery string
+	// findHits 是按出现顺序记录匹配条目的下标，供 n/N 在命中间跳转。
+	findHits []int
+	// findCursor 是当前定位到的命中序号（findHits 的下标）。
+	findCursor int
 
 	// 可选的头部元数据。两者都未设置时，头部保持这些字段
 	// 出现之前的经典样式。

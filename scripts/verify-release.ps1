@@ -79,12 +79,11 @@ function Assert-ReleaseArtifacts([string]$Dir, [string]$Ver) {
         New-Item -ItemType Directory -Force -Path $unpack | Out-Null
         Expand-Archive -LiteralPath $zip -DestinationPath $unpack -Force
         $names = @(Get-ChildItem -LiteralPath $unpack -Recurse -File | ForEach-Object { $_.Name })
-        foreach ($required in @('argentgo.exe', 'argentgo-native.exe')) {
-            if ($names -notcontains $required) {
-                throw "release zip $zipName does not contain $required"
-            }
+        # 原生桌面前端已冻结（frozen-native/FROZEN.md），发布包只含引擎/CLI。
+        if ($names -notcontains 'argentgo.exe') {
+            throw "release zip $zipName does not contain argentgo.exe"
         }
-        Write-Host '  zip contains argentgo.exe and argentgo-native.exe'
+        Write-Host '  zip contains argentgo.exe'
 
         # 子系统断言与平台无关，直接检查 PE 字节，因此非 Windows runner 也执行。
         $exe = Join-Path $unpack 'argentgo.exe'
@@ -92,11 +91,7 @@ function Assert-ReleaseArtifacts([string]$Dir, [string]$Ver) {
         if ($cliSubsystem -ne 3) {
             throw "argentgo.exe is PE subsystem $cliSubsystem, expected 3 (CONSOLE)"
         }
-        $nativeSubsystem = Get-PESubsystem (Join-Path $unpack 'argentgo-native.exe')
-        if ($nativeSubsystem -ne 2) {
-            throw "argentgo-native.exe is PE subsystem $nativeSubsystem, expected 2 (WINDOWS_GUI)"
-        }
-        Write-Host '  PE subsystems OK: CLI=CONSOLE(3), native=WINDOWS_GUI(2)'
+        Write-Host '  PE subsystem OK: CLI=CONSOLE(3)'
 
         # The source constants being consistent is not enough: a stale build
         # cache or wrong GOFLAGS can ship an exe that reports an old version.

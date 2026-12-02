@@ -195,6 +195,26 @@ func (s *runState) chat(ctx context.Context, onText func(string)) (llm.Message, 
 			})
 		})
 	}
+	// 推理增量转发：让思考块在回答之前建立。
+	//
+	// 不安装这个 hook 时，llm 只把 reasoning 累积到 reply.Reasoning，
+	// 回合末才由 agent 一次性发出（见下方 EventReasoningDelta），而回答文本
+	// 是逐 delta 实时转发的。结果是前端先渲染回答、后插思考——顺序与模型
+	// 真实输出相反。这里逐片发出 EventReasoningDelta，使调用方先建立思考块。
+	//
+	// 为避免重复：hook 已发出的文本累积在 s.streamedReasoning 里，回合末那条
+	// 整块事件只补发剩余后缀（通常为空）。
+	ctx = llm.WithReasoningDeltaHook(ctx, func(delta string) {
+		if delta == "" {
+			return
+		}
+		s.streamedReasoning.WriteString(delta)
+		s.emit(Event{
+			Kind: EventReasoningDelta,
+			Turn: s.turns,
+			Text: delta,
+		})
+	})
 	var streamed strings.Builder
 	collect := func(delta string) {
 		if delta == "" {
@@ -575,4 +595,22 @@ func (s *runState) record(kind string, payload any) {
 	s.recordMu.Lock()
 	_ = s.rec.Append(kind, payload)
 	s.recordMu.Unlock()
+}
+
+// reasoningSuffix 返回 full 相对 streamed 尚未发出的后缀。
+//
+// 流式路径下 streamed 是 full 的前缀，后缀通常为空；不流式时 streamed 为空，
+// 后缀即全文（行为与流式化之前一致）。若提供方在流中途重写/修正了推理文本
+// （streamed 不是 full 的前缀），退回发出全文——宁可重复一次，也不能丢失思考。
+func reasoningSuffix(streamed, full string) string {
+	if full == "" {
+		return ""
+	}
+	if streamed == "" {
+		return full
+	}
+	if strings.HasPrefix(full, streamed) {
+		return full[len(streamed):]
+	}
+	return full
 }

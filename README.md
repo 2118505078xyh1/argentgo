@@ -28,8 +28,6 @@ Expand-Archive .\argentgo_<version>_windows_amd64.zip -DestinationPath .
 .\argentgo.exe --version
 ```
 
-解压后让 `argentgo-native.exe` 与 `argentgo.exe` 保持在同一目录（`argentgo gui` 需要它）。
-
 从源码安装（`go install`，需 Go 1.27.3+）：
 
 ```powershell
@@ -43,12 +41,12 @@ go install example.com/argentgo/cmd/argent@latest
 - **工具真的能干活** — 读写文件、跑 shell、搜索、补丁、后台任务、MCP、LSP、hooks、子代理，全部走同一条安全链。
 - **会话是数据，不是黑盒** — 每轮都是 JSONL 记录，连成可 fork 的树。`/undo` 按 SHA-256 清单精确回滚，`/retry` 从检查点分叉重跑，失败的尝试也不会污染模型历史。
 - **省钱** — 稳定的 system prompt / 工具 schema 支持 prompt cache，usage 区分 cached / fresh，一键 `--no-prompt-cache` 关闭。
-- **隐私优先** — 密钥和 token 落盘前脱敏；本地生成会话标题不联网；桌面窗口由 MyGo 原生绘制，不起 HTTP 服务、不带浏览器/WebView。
-- **多界面** — 命令行一次性问答、全屏 TUI、**MyGo 原生桌面窗口**（单进程约 76 MB、空闲 0% CPU，无 WebView），以及 HTTP/SSE、JSON-RPC、ACP 三种无头传输。TUI 支持 Ctrl+G 调用 `$EDITOR` 编辑长提示，工具调用可实时预览流式参数。
+- **隐私优先** — 密钥和 token 落盘前脱敏；本地生成会话标题不联网；不开 HTTP 服务、不带浏览器/WebView。
+- **多界面** — 命令行一次性问答、全屏 TUI，以及 HTTP/SSE、JSON-RPC、ACP 三种无头传输（供编辑器插件、SDK、自动化脚本接入）。TUI 支持 Ctrl+G 调用 `$EDITOR` 编辑长提示，工具调用可实时预览流式参数。
 - **安全默认** — `--yolo` / `auto` 自动批准所有工具，唯独变更型 shell 命令（`rm`、`curl | bash`、反弹 shell 等）转交真人 `y/yes` 确认，无交互通道时 fail-closed 拒绝；该门槛由审批器实现，与 `ARGENT_GUARDRAILS=shadow|enforce|off` 无关（后者只控制 `ARGENT_PLAN_MODE=1` 下的命令守卫）。策略拒绝在审批前先生效且带终局性提示，yolo 不会绕过。
 - **双语** — zh-CN / en-US 文案嵌在二进制里，无需外部 locale 文件。
 
-体积是实测数字：release 构建（`-trimpath -ldflags "-s -w"`）的 `argentgo.exe` 约 **19 MB**，无头运行工作集约 10 MB；原生前端 `argentgo-native.exe` 需与它同目录放置。
+体积是实测数字：release 构建（`-trimpath -ldflags "-s -w"`）的 `argentgo.exe` 约 **19 MB**，无头运行工作集约 10 MB。整个仓库零第三方依赖（`go.mod` 无任何 require），单二进制、无 cgo、可交叉编译。
 
 ## 下载与安装
 
@@ -85,13 +83,12 @@ argentgo --provider qwen      "解释这段代码"
 argentgo --provider anthropic "review 一下这个改动"
 ```
 
-`argentgo gui` 在 Windows 上默认启动 **MyGo 原生聊天窗口**（`argentgo-native.exe`）：
-纯 Go 绘制、无 WebView、单进程约 76 MB、空闲 0% CPU，视觉为 RPG Desktop 风格
-（紫色主题、圆角卡片、三栏布局）。它通过已有的 `--rpc` 传输驱动 `argentgo.exe` 引擎，核心包保持
-stdlib-only；只有桌面壳这一层依赖 MyGo。
+TUI 是唯一受支持的前端。`argentgo gui` 子命令仍存在，但会提示原生桌面前端已冻结。
 
-发布包同时包含 `argentgo.exe`（引擎/CLI）和 `argentgo-native.exe`（原生前端）。
-浏览器前端已移除，桌面只走原生窗口。详见 [docs/TECHNICAL.md](docs/TECHNICAL.md#frontend-decision)。
+原生桌面前端（MyGo）曾作为 GUI 选项存在，现已冻结：代码与历史保留在
+`frozen-native/`，不再随发布构建、不再维护。冻结理由与恢复方式见
+[frozen-native/FROZEN.md](frozen-native/FROZEN.md)。冻结的直接收益是整个仓库
+回到零第三方依赖——`go.mod` 现在没有任何 `require`。
 
 其他入口：
 
@@ -183,8 +180,6 @@ go build -o argentgo.exe ./cmd/argent
 go test ./...
 go vet ./...
 gofmt -l .                        # 必须无输出
-
-go build -o argentgo-native.exe ./native   # 原生桌面前端
 ```
 
 一键发布 Windows（需要带 `repo` 权限的 GitHub token）：
@@ -205,7 +200,7 @@ powershell -File scripts/publish-win.ps1
 - **提问或讨论** → [Discussions](https://example.com/argentgo/discussions)
 - **想贡献代码** → 先读 [CONTRIBUTING.md](CONTRIBUTING.md)：
   fork → 主题分支 → 加边界测试 → 全量验证 → 提 PR（用 PR 模板，关联 issue）。
-  核心包必须保持 stdlib-only、无 cgo；唯一的第三方依赖 MyGo 只用于 `native/` 桌面壳。
+  全仓库必须保持 stdlib-only、无 cgo（`go.mod` 不得出现任何 require）。
   维护者会 review PR，可能要求修改或拆分；合并后计入下个 Release Notes，并按提交作者署名。
 - **行为准则**：[CONTRIBUTING.md 中的行为准则章节](CONTRIBUTING.md#code-of-conduct)
 

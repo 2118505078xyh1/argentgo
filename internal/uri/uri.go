@@ -86,8 +86,32 @@ func (r *Registry) Register(scheme string, h Handler) error {
 	return nil
 }
 
-// RegisterDefault 注册到默认注册表。
-func RegisterDefault(scheme string, h Handler) error { return defaultRegistry.Register(scheme, h) }
+// Replace 注册或替换一个 scheme 的 handler。与 Register 不同，已存在时
+// 直接覆盖而不是报错。
+//
+// 它专供「handler 绑定的资源根会变」的 scheme 使用：docs handler 绑定的是
+// 当时的 docRoot()（工作目录下的 docs/ 或可执行文件旁的 docs/），进程内
+// 工作目录改变后必须换成新的 handler，否则后续解析会静默读到旧目录的内容。
+// 只对新旧根都存在的同名文件才会表现为「读错内容」，因此这种陈旧 handler
+// 无法靠 ErrNotFound 回退发现，只能由调用方显式替换。
+func (r *Registry) Replace(scheme string, h Handler) error {
+	scheme = strings.ToLower(strings.TrimSpace(scheme))
+	if scheme == "" || h == nil {
+		return fmt.Errorf("%w: empty scheme or nil handler", ErrInvalidURI)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.handlers[scheme]; !exists {
+		r.order = append(r.order, scheme)
+	}
+	r.handlers[scheme] = h
+	return nil
+}
+
+// ReplaceDefault 在默认注册表上执行 Replace。
+// 内建 scheme（docs 等）的 handler 绑定着会变的资源根，必须用它而不是
+// 直接调用 Register，否则同一进程内换根目录后解析会一直读旧根。
+func ReplaceDefault(scheme string, h Handler) error { return defaultRegistry.Replace(scheme, h) }
 
 // Parse 解析一个 argent:// URI，返回 scheme 与规范化 path（不调用 handler）。
 func Parse(raw string) (scheme, path string, err error) {

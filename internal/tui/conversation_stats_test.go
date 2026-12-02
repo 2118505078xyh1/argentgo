@@ -16,14 +16,26 @@ func convStatsModel(model string) (*Model, *time.Time) {
 	return m, &now
 }
 
-// convStatsRows 返回帧中统计行的文本（一行一条）。
+// convStatsRows 返回帧中收尾摘要行的文本（一行一条）。
+//
+// 收尾行现在是动作摘要（"Ran 2 commands, read 1 file · 8.2s"），
+// 不再包含 tok/s，因此按 EntryStats 类型识别而不是按文本匹配。
 func convStatsRows(m *Model, width, height int) []string {
 	buf := m.Frame(width, height)
+	stats := make(map[string]bool)
+	for _, entry := range m.Transcript() {
+		if entry.Kind == EntryStats {
+			stats[entry.Text] = true
+		}
+	}
 	var out []string
 	for y := 0; y < buf.Height(); y++ {
-		row := buf.RowText(y)
-		if strings.Contains(row, "tok/s") {
-			out = append(out, strings.TrimSpace(row))
+		row := strings.TrimSpace(buf.RowText(y))
+		for text := range stats {
+			if text != "" && strings.Contains(row, text) {
+				out = append(out, row)
+				break
+			}
 		}
 	}
 	return out
@@ -59,8 +71,10 @@ func TestConversationStatsAppearsOncePerMessage(t *testing.T) {
 		t.Fatalf("pending turn produced a stats row: %v", rows)
 	}
 
-	// 一轮对话：两次模型调用（两次 Usage），合计 400 输出 token。
+	// 一轮对话：两次模型调用（两次 Usage）+ 一次工具调用。
 	submitText(m, "hello")
+	m.HandleEvent(Event{Kind: EventToolStart, ToolName: "bash", ToolCallID: "c1"})
+	m.HandleEvent(Event{Kind: EventToolEnd, ToolName: "bash", ToolCallID: "c1", Output: "ok"})
 	m.HandleEvent(Event{Kind: TuiEventUsage, PromptTokens: 2200, CompletionTokens: 300, CachedTokens: 1000})
 	*now = now.Add(8200 * time.Millisecond)
 	m.HandleEvent(Event{Kind: TuiEventUsage, PromptTokens: 2200, CompletionTokens: 100, CachedTokens: 1000})
@@ -74,9 +88,12 @@ func TestConversationStatsAppearsOncePerMessage(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("stats rows = %v, want exactly one", rows)
 	}
-	want := "deepseek-v4.1-flash · 8.2s · 49 tok/s"
-	if !strings.Contains(rows[0], want) {
-		t.Fatalf("stats row = %q, want it to contain %q", rows[0], want)
+	// 摘要报告动作与耗时，不再报告模型名或 tok/s。
+	if !strings.Contains(rows[0], "Ran 1 command") || !strings.Contains(rows[0], "8.2s") {
+		t.Fatalf("stats row = %q, want action summary with elapsed", rows[0])
+	}
+	if strings.Contains(rows[0], "deepseek-v4.1-flash") || strings.Contains(rows[0], "tok/s") {
+		t.Fatalf("stats row = %q, must not show model or rate", rows[0])
 	}
 	if got := m.TakeSubmitted(); got != "" {
 		t.Fatalf("stats events submitted %q", got)
@@ -89,6 +106,8 @@ func TestConversationStatsTwoMessagesProduceTwoLines(t *testing.T) {
 	m, now := convStatsModel("model-x")
 	for i := 0; i < 2; i++ {
 		submitText(m, "go")
+		m.HandleEvent(Event{Kind: EventToolStart, ToolName: "read", ToolCallID: "r"})
+		m.HandleEvent(Event{Kind: EventToolEnd, ToolName: "read", ToolCallID: "r", Output: "ok"})
 		m.HandleEvent(Event{Kind: TuiEventUsage, CompletionTokens: 20})
 		*now = now.Add(time.Second)
 		endConv(m)
@@ -99,7 +118,7 @@ func TestConversationStatsTwoMessagesProduceTwoLines(t *testing.T) {
 		t.Fatalf("stats rows = %v, want two", rows)
 	}
 	for _, row := range rows {
-		if !strings.Contains(row, "model-x") || !strings.Contains(row, "20 tok/s") {
+		if !strings.Contains(row, "read 1 file") {
 			t.Fatalf("unexpected stats row %q", row)
 		}
 	}
@@ -133,9 +152,14 @@ func TestConversationStatsZeroElapsedStaysAbsent(t *testing.T) {
 // TestConversationStatsCJKModelNameClipsValidUTF8 验证：中文模型名截断后
 // 仍是合法 UTF-8，且不超出终端宽度。
 func TestConversationStatsCJKModelNameClipsValidUTF8(t *testing.T) {
+	// 摘要行现在是固定文案 + 计数，模型名不再进入。用 zh locale 验证
+	// 中文摘要（“运行了 N 条命令”）在窄宽度下仍是合法 UTF-8 且不溢出。
 	name := strings.Repeat("深度思考模型", 20)
 	m, now := convStatsModel(name)
+	m.locale = "zh-CN"
 	submitText(m, "go")
+	m.HandleEvent(Event{Kind: EventToolStart, ToolName: "bash", ToolCallID: "c"})
+	m.HandleEvent(Event{Kind: EventToolEnd, ToolName: "bash", ToolCallID: "c", Output: "ok"})
 	m.HandleEvent(Event{Kind: TuiEventUsage, CompletionTokens: 200})
 	*now = now.Add(2 * time.Second)
 	m.MarkConversationDone()
@@ -153,7 +177,7 @@ func TestConversationStatsCJKModelNameClipsValidUTF8(t *testing.T) {
 	}
 	buf := m.Frame(width, 24)
 	found := false
-	wantPrefix := Clip(name, 8)
+	wantPrefix := "运行了 1 条命令"
 	for y := 0; y < buf.Height(); y++ {
 		row := buf.RowText(y)
 		if !utf8.ValidString(row) {

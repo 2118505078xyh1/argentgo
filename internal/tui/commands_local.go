@@ -36,6 +36,7 @@ var nativeCommands = []nativeCommand{
 	{Name: "thinking", Run: runThinkingCommand},
 	{Name: "compact", Run: runCompactCommand},
 	{Name: "hotkeys", Run: runHelpCommand},
+	{Name: "find", ArgHint: "<text>", Run: runFindCommand},
 	{Name: "resume", Run: runResumeCommand},
 }
 
@@ -220,4 +221,16 @@ func mergeCommandInfo(locale string, host []CommandInfo) []CommandInfo {
 		merged = append(merged, localCommandInfo(locale, row))
 	}
 	return merged
+}
+
+// runFindCommand 在当前 transcript 里搜索关键词并高亮命中。
+// 空参数表示清除搜索，恢复原始渲染。
+func runFindCommand(m *Model, arg string) KeyAction {
+	query := strings.TrimSpace(arg)
+	m.findQuery = query
+	m.rebuildFindHitsLocked()
+	m.version++
+	m.markDirtyLocked()
+	m.setStatusLocked(m.findStatusLocked())
+	return ActionNone
 }

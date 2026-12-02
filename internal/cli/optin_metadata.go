@@ -39,7 +39,7 @@ var IndependentOptIns = []IndependentOptIn{
 	{Key: "cache_visible", Env: "ARGENT_CACHE_VISIBLE", Name: "缓存能力提示", Enable: "默认开，=0 关闭", Desc: "--tokens 报告追加一行静态缓存能力提示；默认开启，=0 关闭。"},
 	{Key: "sessions_head_tail", Env: "ARGENT_SESSIONS_HEAD_TAIL", Name: "会话列表首尾预览", Enable: "默认开，=0 关闭", Desc: "会话列表显示首尾消息预览；默认开启，=0 关闭。"},
 	{Key: "pty_interactive", Env: "ARGENT_PTY_INTERACTIVE", Name: "交互式 PTY 子命令", Enable: "=1", Desc: "注册 argentgo pty 子命令，在真实伪终端中运行程序（剥离终端查询序列、UTF-8 增量解码、ctx 取消回收）；仅开启时注册，默认 usage/help/补全字节不变。"},
-	{Key: "locale", Env: "ARGENT_LOCALE", Name: "Native 界面语言", Enable: "en-US 及其别名（en/en_us/English）", Desc: "原生桌面窗口的硬编码中文文案切到英文（复用 i18n 目录同值，native 自包含无违规依赖）；空值/中文/其它值一律保持原中文，逐字节不变。"},
+	{Key: "locale", Env: "ARGENT_LOCALE", Name: "界面语言", Enable: "en-US 及其别名（en/en_us/English）", Desc: "把界面文案切到英文；空值/中文/其它值一律保持原中文，逐字节不变。"},
 
 	// ---- 上下文 / 压缩 / 会话 ----
 	{Key: "continuation_brief", Env: "ARGENT_CONTINUATION_BRIEF", Name: "会话续接摘要", Enable: "默认开，=0 关闭", Desc: "resume/追问时向 system 提示注入上一段会话的有界摘要。"},

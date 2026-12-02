@@ -23,8 +23,7 @@ param(
         'internal/agent',
         'internal/server',
         'internal/session',
-        'internal/mcp',
-        'native'
+        'internal/mcp'
     ),
     [switch]$Race
 )

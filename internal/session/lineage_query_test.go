@@ -150,11 +150,11 @@ func TestTraceLineageMaxDepth(t *testing.T) {
 // TestTraceLineageCJK 覆盖中文 id：会话与记录 id 原样保留，不被转义或切坏。
 func TestTraceLineageCJK(t *testing.T) {
 	attempts := []Attempt{
-		linkAttempt("会话-寒弦", "记录-甲"),
+		linkAttempt("会话-甲", "记录-甲"),
 		linkAttempt("记录-甲", "记录-乙"),
 	}
 	want := []LineageLink{
-		{"会话-寒弦", "记录-甲"},
+		{"会话-甲", "记录-甲"},
 		{"记录-甲", "记录-乙"},
 	}
 	got := TraceLineage(attempts, 0)

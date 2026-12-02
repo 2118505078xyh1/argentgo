@@ -33,6 +33,7 @@ var tuiCatalogKeys = []string{
 	"cmd_name_desc",
 	"cmd_quit_desc",
 	"cmd_resume_desc",
+	"cmd_find_desc",
 	"cmd_retry_desc",
 	"cmd_review_desc",
 	"cmd_rename_desc",

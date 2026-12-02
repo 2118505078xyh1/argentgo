@@ -133,6 +133,18 @@ func (m *Model) handleKeyLocked(key Key) KeyAction {
 		} else {
 			m.setStatusLocked(text(m.locale, "collapsed"))
 		}
+	case KindF3, KindShiftF3:
+		// F3 向前、Shift+F3 向后在 /find 命中间跳转。
+		// 没有活动搜索时什么都不做，避免给出误导性提示。
+		if m.findQuery == "" {
+			m.setStatusLocked(text(m.locale, "find_none_active"))
+			return ActionNone
+		}
+		delta := 1
+		if key.Kind == KindShiftF3 {
+			delta = -1
+		}
+		m.findJumpLocked(delta)
 	case KindCtrlX:
 		// pi: ctrl+x 复制最后一条助手消息/当前选区。
 		m.copyLastAnswerLocked()

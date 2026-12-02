@@ -216,7 +216,7 @@ func TestHasExpand(t *testing.T) {
 	}{
 		{name: "空字符串", input: "", want: false},
 		{name: "普通文本", input: "hello 中文 /path", want: false},
-		{name: "普通反斜杠", input: `C:\Users\xyh`, want: false},
+		{name: "普通反斜杠", input: `C:\Users\tester`, want: false},
 		{name: "美元变量", input: "$HOME", want: true},
 		{name: "花括号变量", input: "${HOME}", want: true},
 		{name: "退出码", input: "$?", want: true},

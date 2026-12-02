@@ -589,6 +589,9 @@ func (c *AnthropicClient) readStream(ctx context.Context, body io.Reader, onText
 	// 工具增量 hook 为可选接缝：未安装时只是一次廉价的 context 查询，
 	// 后续每处上报都以 if hook != nil 守卫，不分配、不改变任何 wire 行为。
 	hook := HookFromContext(ctx)
+	// 推理增量 hook 同构：未安装时零回调，既有 wire 行为逐字节不变。
+	// 有了它，思考块才能在回答之前建立，而不是等回合末整块补发。
+	reasoningHook := ReasoningHookFromContext(ctx)
 	idleReader := newSSEIdleReader(newSSEReader(body), c.IdleTimeout)
 	defer idleReader.stop()
 
@@ -742,6 +745,9 @@ streamLoop:
 				}
 			case "thinking_delta":
 				reasoning.WriteString(delta.Thinking)
+				if reasoningHook != nil && delta.Thinking != "" {
+					reasoningHook(delta.Thinking)
+				}
 			case "signature_delta":
 				// 签名的分片在流末尾拼接，用于重放时校验思考块。
 				signature.WriteString(delta.Signature)

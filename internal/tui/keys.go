@@ -72,16 +72,20 @@ const (
 
 	// 与 pi 的键位保持一致而追加的按键。面板开关移到 Alt+ 组合，
 	// 把 Ctrl 字母让给编辑/应用动作（见 docs/keybindings）。
-	KindCtrlF    // ctrl+f: cursor right
-	KindCtrlD    // ctrl+d: delete forward / exit on empty input
-	KindCtrlN    // ctrl+n: toggle named-only session filter
-	KindCtrlR    // ctrl+r: rename the session
-	KindCtrlV    // ctrl+v: paste (clipboard image/text)
-	KindAltT     // alt+t: tasks panel
-	KindAltB     // alt+b: workspace panel
-	KindAltP     // alt+p: plan panel
-	KindAltS     // alt+s: session rail
-	KindAltC     // alt+c: slash commands panel
+	KindCtrlF // ctrl+f: cursor right
+	KindCtrlD // ctrl+d: delete forward / exit on empty input
+	KindCtrlN // ctrl+n: toggle named-only session filter
+	KindCtrlR // ctrl+r: rename the session
+	KindCtrlV // ctrl+v: paste (clipboard image/text)
+	KindAltT  // alt+t: tasks panel
+	KindAltB  // alt+b: workspace panel
+	KindAltP  // alt+p: plan panel
+	KindAltS  // alt+s: session rail
+	KindAltC  // alt+c: slash commands panel
+	// KindF3 / KindShiftF3 在 transcript 搜索结果间前后跳转。
+	// 用功能键而不是 n/N：输入框常态持有键盘，n 会变成正文。
+	KindF3
+	KindShiftF3
 	KindCtrlHome // ctrl+home: scroll to transcript top
 	KindCtrlEnd  // ctrl+end: scroll to transcript end
 	KindAltL     // alt+l: focus/leave the session filter bar
@@ -350,6 +354,9 @@ func parseCSI(body string, final byte) Key {
 		}
 		return Key{Kind: KindEnd}
 	case 'Z':
+		if body == "1;2" {
+			return Key{Kind: KindShiftF3}
+		}
 		return Key{Kind: KindBackTab}
 	case '~':
 		switch body {
@@ -363,6 +370,12 @@ func parseCSI(body string, final byte) Key {
 			return Key{Kind: KindPageUp}
 		case "6":
 			return Key{Kind: KindPageDown}
+		case "13":
+			// xterm 系用 "13~" 报 F3。
+			return Key{Kind: KindF3}
+		case "13;2":
+			// Shift+F3 报成 "13;2~"，反向跳转。
+			return Key{Kind: KindShiftF3}
 		}
 		return Key{Kind: KindIgnore}
 	case 'M', 'm':
@@ -374,7 +387,6 @@ func parseCSI(body string, final byte) Key {
 		}
 		// 保留原始滚轮解码器及其基准测试所依赖的历史 Kind 值：
 		// 滚轮曾是滚动键，未修改的左键被忽略。run 循环改为按 Key.Mouse 分派，
-		// 因此保留这些值不会丢失任何鼠标细节。
 		// 因此保留这些值不会丢失任何鼠标细节。
 		switch key.Mouse.Kind {
 		case MouseWheelUp:

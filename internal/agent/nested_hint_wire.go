@@ -12,9 +12,19 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-
-	"example.com/argentgo/internal/memory"
 )
+
+// 工具触及路径后的「嵌套指令文件」提醒。
+//
+// 这里刻意只保留收集器与载荷，不 import internal/memory：发现哪些 AGENTS.md
+// 适用需要读文件系统，那是装配层的职责。按 AGENTS.md 的依赖解环范式，
+// 接口定义在消费方（本包），实现由 app 注入——agent 因此不必为了生成一条
+// 字符串提醒而依赖扩展层的 memory 包。
+
+// NestedHintFunc 把工作区根与一批触及路径投影为一条有界的嵌套指令提醒。
+// 无适用文件时返回空串。实现由装配层注入（通常是 memory.NestedInstructionHint）；
+// 未注入时 Reminder 返回空串，注入是空操作，默认路径逐字节不变。
+type NestedHintFunc func(root string, paths []string) string
 
 // pathArgKeys 是工具参数里常见的路径键。只识别这些键，使提醒注入保持保守：
 // 未知参数形态的调用不会触及收集器，默认路径逐字节不变。
@@ -27,11 +37,30 @@ type TouchedPathCollector struct {
 	root  string
 	paths []string
 	seen  map[string]bool
+	// hint 是注入的发现函数；nil 表示不注入嵌套指令提醒。
+	hint NestedHintFunc
+	// limit 是收集路径的上限。零值时用 defaultTouchedPathLimit，
+	// 使手工构造的收集器也安全有界。
+	limit int
 }
 
+// defaultTouchedPathLimit 是未显式设置上限时的收集条数。
+// 与 memory.TouchedPathLimit 保持一致（200），但这里不能引用它——
+// 那正是本文件要解开的依赖。
+const defaultTouchedPathLimit = 200
+
 // NewTouchedPathCollector 返回绑定到工作区根目录的收集器。
-func NewTouchedPathCollector(root string) *TouchedPathCollector {
-	return &TouchedPathCollector{root: root, seen: map[string]bool{}}
+// hint 为 nil 时 Reminder 恒返回空串（不注入嵌套指令提醒）。
+func NewTouchedPathCollector(root string, hint NestedHintFunc) *TouchedPathCollector {
+	return &TouchedPathCollector{root: root, seen: map[string]bool{}, hint: hint}
+}
+
+// maxPaths 返回本次收集的上限。
+func (c *TouchedPathCollector) maxPaths() int {
+	if c.limit > 0 {
+		return c.limit
+	}
+	return defaultTouchedPathLimit
 }
 
 // Add 记录一批触及路径。空白项被忽略；达到 TouchedPathLimit 后丢弃新项。
@@ -53,7 +82,7 @@ func (c *TouchedPathCollector) Add(paths ...string) {
 		if c.seen[key] {
 			continue
 		}
-		if len(c.paths) >= memory.TouchedPathLimit {
+		if len(c.paths) >= c.maxPaths() {
 			break
 		}
 		c.seen[key] = true
@@ -64,7 +93,7 @@ func (c *TouchedPathCollector) Add(paths ...string) {
 // Reminder 发现与已收集路径相关的嵌套指令文件，返回只含路径的有界提醒。
 // 没有发现时返回空串，调用方应跳过注入。
 func (c *TouchedPathCollector) Reminder() string {
-	if c == nil {
+	if c == nil || c.hint == nil {
 		return ""
 	}
 	c.mu.Lock()
@@ -74,7 +103,7 @@ func (c *TouchedPathCollector) Reminder() string {
 	if len(paths) == 0 {
 		return ""
 	}
-	return memory.NestedInstructionHint(root, paths)
+	return c.hint(root, paths)
 }
 
 // Reset 清空已收集的路径。新回合或手术式回退后调用，避免旧提醒重复注入。

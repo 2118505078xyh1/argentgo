@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"example.com/argentgo/internal/llm"
+	"example.com/argentgo/internal/redact"
 )
 
 // EventKind 命名全屏 UI 消费的 agent 事件。这些值
@@ -125,7 +125,7 @@ func (m *Model) HandleEvent(event Event) {
 	case EventError:
 		// 流错误过去会在这里消失，留下"冻结的画面"。复用
 		// 现有的尝试徽章渲染器，而不是新增绘制路径。
-		m.appendNoticeEntryLocked(StreamErrorEntry(event.Detail, llm.RedactText))
+		m.appendNoticeEntryLocked(StreamErrorEntry(event.Detail, redact.Text))
 	case EventRetry:
 		text := retryNotice(m.locale, event.RetryReason, event.RetryAttempt, event.RetryMax, event.RetryWaitMS)
 		m.appendNoticeEntryLocked(Entry{
@@ -148,7 +148,7 @@ func (m *Model) HandleEvent(event Event) {
 		// 压缩/预算类通知此前被 app 桥接器吞掉，用户只看到"对话悄悄变短"。
 		// 复用现有的通知条目渲染路径（含 "! " 徽章），不新增绘制分支；
 		// 先脱敏再折叠空格并限长，且把轮次中压缩的英文文本本地化为中文提示。
-		text := collapseSpace(llm.RedactText(event.Detail))
+		text := collapseSpace(redact.Text(event.Detail))
 		m.appendNoticeEntryLocked(Entry{
 			Kind: EntryNotice,
 			Text: Truncate(visibleNoticeText(m.locale, text), maxNoticeDetail),
@@ -160,7 +160,7 @@ func (m *Model) HandleEvent(event Event) {
 		text := tuiTextf(m.locale, "goal_status", state, event.GoalIteration, event.GoalMaxIterations)
 		m.appendNoticeEntryLocked(Entry{
 			Kind: EntryNotice,
-			Text: Truncate(collapseSpace(llm.RedactText(text)), maxNoticeDetail),
+			Text: Truncate(collapseSpace(redact.Text(text)), maxNoticeDetail),
 		})
 	case TuiEventUsage:
 		// 用量事件只更新头部/状态行的计数（复用现有 SetUsage 与
@@ -272,6 +272,9 @@ func (m *Model) appendNoticeEntryLocked(entry Entry) {
 
 func (m *Model) toolStartLocked(event Event) {
 	started := m.now()
+	// 计入本轮的动作摘要（收尾行用）。按 tool_start 而非 tool_end 计数：
+	// 被拒绝/取消的调用也真实发生过，用户需要看到它。
+	m.countConversationTool(event.ToolName)
 	// 工具卡片此前只进默认隐藏的侧边栏 m.tasks，transcript 里永远看不到。
 	// 现在同时在正文追加一条"运行中"工具条目（liveToolLines 的 spinner 路径），
 	// 让工具调用在主视图可见。不重置 scroll——流式工具事件不该把视口弹回顶部。

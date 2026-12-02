@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"example.com/argentgo/internal/llm"
+	"example.com/argentgo/internal/redact"
 )
 
 // 流错误可见性辅助函数（goose 研究项 3 和 5）。
@@ -32,7 +32,7 @@ const (
 // StreamErrorEntry 为失败的 LLM 流构建未提交的通知。
 //
 // 详情被折叠为一行，用提供的函数清洗
-// （通常是 llm.RedactText），并限制在 maxStreamErrorDetail 个字素簇内。
+// （通常是 redact.Text），并限制在 maxStreamErrorDetail 个字素簇内。
 // nil 的清洗函数让文本不被清洗，这使该辅助函数
 // 便于在表驱动测试中使用。AttemptStreamError 驱动现有的
 // 徽章渲染器；不涉及新的绘制路径。
@@ -54,12 +54,12 @@ func RetryNotice(reason string, attempt, max int, waitMS int64) string {
 }
 
 // retryNotice 按 locale 格式化退避反馈，文案与 reason 短句都走本包文案表，
-// 不在代码里写死英文。reason 先经 llm.RedactText 清洗、折叠、限长，再按
+// 不在代码里写死英文。reason 先经 redact.Text 清洗、折叠、限长，再按
 // 封闭标记映射成本地化短句（未知标记原样保留）；计数钳制为非负，使字符串
 // 对格式错误的调用方也稳定。前导 "⟳" 是文本的一部分，因为该通知作为普通
 // EntryNotice 追加，渲染器再画尝试徽章会重复该字形。
 func retryNotice(locale, reason string, attempt, max int, waitMS int64) string {
-	reason = Truncate(collapseSpace(llm.RedactText(reason)), maxRetryReason)
+	reason = Truncate(collapseSpace(redact.Text(reason)), maxRetryReason)
 	reason = localRetryReason(locale, reason)
 	if attempt < 0 {
 		attempt = 0
@@ -80,7 +80,7 @@ func errorNoticeEntry(locale string, err error) Entry {
 	if err == context.Canceled {
 		return Entry{Kind: EntryNotice, Text: text(locale, "cancelled")}
 	}
-	full := Truncate(collapseSpace(llm.RedactText(err.Error())), maxErrorDetailFull)
+	full := Truncate(collapseSpace(redact.Text(err.Error())), maxErrorDetailFull)
 	short := Truncate(full, maxStreamErrorDetail)
 	return Entry{
 		Kind:   EntryNotice,

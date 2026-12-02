@@ -18,21 +18,21 @@ import (
 	"testing"
 )
 
-// allowedExternalModule 是 AGENTS.md 允许的唯一第三方模块，
-// 且仅在 native/（桌面壳）内。internal/ 下的一切
-// 必须只用标准库。本模块的子包（如 mygo/ui）被允许，
-// 因为它们共享同一模块前缀。
+// frozenNativeDir 是已冻结的原生前端目录。它有独立的 go.mod，因此不参与
+// 主模块的依赖图；主模块因此保持零第三方 require。
+const frozenNativeDir = "frozen-native"
+
+// allowedExternalModule 是唯一允许出现在 frozenNativeDir 内的第三方模块。
+// internal/ 与 cmd/ 下的一切必须只用标准库。该模块的子包（如 mygo/ui）
+// 被允许，因为它们共享同一模块前缀。
 //
 // 允许列表理由：
 //   - 标准库 import（第一段路径无 "."）到处都允许；
-//   - 本仓库自有模块的 import（<module>/...）不是第三方
-//     且在 internal/ 下作为仓库内引用允许；
-//   - 唯一的外部例外是 mygo，且仅在 native/ 下；
+//   - 本仓库自有模块的 import（<module>/...）不是第三方，作为仓库内引用允许；
+//   - 唯一的外部例外是 mygo，且仅在 frozenNativeDir 内；
 //   - archguard 测试本身只 import 标准库；
-//
-// 允许列表理由：标准库 import（第一段路径无 "."）到处都允许；本仓库自有模块的 import（<module>/...）不是第三方且在 internal/ 下作为仓库内引用允许；唯一的外部例外是 mygo，且仅在 native/ 下；archguard 测试本身只 import 标准库；所有 .go 文件都被检查，包括 _test.go、构建标签变体和生成/mock 源码 —— 没有静默例外。
-//
-//	且生成/mock 源码 —— 没有静默例外。
+//   - 所有 .go 文件都被检查，包括 _test.go、构建标签变体和生成/mock 源码
+//     —— 没有静默例外。
 const allowedExternalModule = "github.com/egoist/mygo"
 
 // internalLayerRules 编码包级分层规则（AGENTS.md）：
@@ -41,7 +41,10 @@ const allowedExternalModule = "github.com/egoist/mygo"
 //
 //     （它依赖 ToolRunner 接口，而非 tools 包）；
 //
-//   - llm 是线上层且必须保持在 agent/tools/app 之下。
+//   - llm 是线上层且必须保持在 agent/tools/app 之下；
+//
+//   - 内核不得 import 前端/传输/装配：事件从内核往外流，控制从外往内核走，
+//     只有单向。任何内核包 import tui/server/app/cli 都意味着“逻辑写错了层”。
 //
 // import 与 "<module path> + forbiddenImport" 匹配。
 var internalLayerRules = []struct {
@@ -55,6 +58,50 @@ var internalLayerRules = []struct {
 	{"internal/llm", "/internal/agent", "internal/llm is the wire layer and must not import internal/agent"},
 	{"internal/llm", "/internal/tools", "internal/llm is the wire layer and must not import internal/tools"},
 	{"internal/llm", "/internal/app", "internal/llm must not import internal/app"},
+
+	// 内核 → 前端：内核包不认识任何前端。新增前端（TUI/RPC/SDK/native）
+	// 不应让内核多出一条 import 边；事件类型定义在内核，前端只做投影。
+	{"internal/session", "/internal/tui", "internal/session is core state and must not import the TUI"},
+	{"internal/session", "/internal/server", "internal/session is core state and must not import transports"},
+	{"internal/session", "/internal/app", "internal/session is core state and must not import the wirer"},
+	{"internal/session", "/internal/cli", "internal/session is core state and must not import the CLI"},
+	{"internal/tools", "/internal/tui", "internal/tools is core and must not import the TUI"},
+	{"internal/tools", "/internal/server", "internal/tools is core and must not import transports"},
+	{"internal/tools", "/internal/cli", "internal/tools is core and must not import the CLI"},
+	{"internal/security", "/internal/tui", "internal/security is the policy base and must not import the TUI"},
+	{"internal/security", "/internal/server", "internal/security is the policy base and must not import transports"},
+	{"internal/security", "/internal/app", "internal/security is the policy base and must not import the wirer"},
+	{"internal/security", "/internal/cli", "internal/security is the policy base and must not import the CLI"},
+	{"internal/agent", "/internal/tui", "internal/agent must not import the TUI (events flow outward, control flows inward)"},
+	{"internal/agent", "/internal/server", "internal/agent must not import transports"},
+	{"internal/agent", "/internal/cli", "internal/agent must not import the CLI"},
+	{"internal/llm", "/internal/tui", "internal/llm is the wire layer and must not import the TUI"},
+	{"internal/llm", "/internal/server", "internal/llm is the wire layer and must not import transports"},
+	{"internal/llm", "/internal/cli", "internal/llm is the wire layer and must not import the CLI"},
+	{"internal/config", "/internal/tui", "internal/config is a leaf and must not import the TUI"},
+	{"internal/config", "/internal/server", "internal/config is a leaf and must not import transports"},
+	{"internal/config", "/internal/app", "internal/config is a leaf and must not import the wirer"},
+	{"internal/config", "/internal/cli", "internal/config is a leaf and must not import the CLI"},
+
+	// 前端 → 线协议：前端只消费已投影的事件，不直接依赖协议细节。
+	// 脱敏这类中立能力已下沉到 internal/redact，不需要为了它依赖 llm。
+	{"internal/tui", "/internal/llm", "the TUI consumes projected events; use internal/redact for neutral helpers instead of depending on the wire layer"},
+}
+
+// layerViolation 报告 pkgDir 里的包 import imp 是否违反分层规则。
+// 纯函数，不读文件系统，因此可以被自测直接驱动（证明规则不是空转）。
+//
+// 用目录边界匹配（而不是前缀），防止 internal/toolsfoo 之类
+// 名字相近的包被误命中。
+func layerViolation(pkgDir, imp, mod string) (rule string, bad bool) {
+	pkgDir = filepath.ToSlash(pkgDir)
+	for _, r := range internalLayerRules {
+		inScope := pkgDir == r.pkgRel || strings.HasPrefix(pkgDir, r.pkgRel+"/")
+		if inScope && imp == mod+r.forbiddenImport {
+			return r.rule, true
+		}
+	}
+	return "", false
 }
 
 func TestInternalDependencyRules(t *testing.T) {
@@ -63,11 +110,11 @@ func TestInternalDependencyRules(t *testing.T) {
 	prefix := mod + "/"
 
 	// 从仓库根开始扫描，使 cmd/ 也受规则 (a)(b) 约束。
-	// native/ 是唯一允许外部依赖的目录，由下面单独的
-	// 白名单校验；若在这里也按规则 (a) 检查会误杀 mygo。
+	// frozen-native/ 是已冻结的独立 module（自带 go.mod），不参与主模块
+	// 的依赖图；它的第三方依赖由下面单独的白名单校验。
 	for _, abs := range goFiles(t, root) {
 		rel := relSlash(t, root, abs)
-		if strings.HasPrefix(rel, "native/") {
+		if strings.HasPrefix(rel, frozenNativeDir+"/") {
 			continue
 		}
 		pkgDir := filepath.ToSlash(filepath.Dir(rel))
@@ -91,20 +138,18 @@ func TestInternalDependencyRules(t *testing.T) {
 				t.Errorf("%s imports forbidden %q (rule: no cgo anywhere; everything must cross-compile)", rel, imp)
 			}
 
-			// 规则 (c)、(d)、(e)：包分层。用目录边界匹配，
-			// 防止 internal/toolsfoo 之类前缀相近的包被误命中。
-			for _, r := range internalLayerRules {
-				if (pkgDir == r.pkgRel || strings.HasPrefix(pkgDir, r.pkgRel+"/")) && imp == mod+r.forbiddenImport {
-					t.Errorf("%s imports forbidden %q (rule: %s)", rel, imp, r.rule)
-				}
+			// 规则 (c)、(d)、(e)：包分层。
+			if rule, bad := layerViolation(pkgDir, imp, mod); bad {
+				t.Errorf("%s imports forbidden %q (rule: %s)", rel, imp, rule)
 			}
 		}
 	}
 
-	// native/ 是唯一的外部例外。强制其外部
-	// import 停留在允许列表中的单一模块内，且没有 cgo。
-	if st, err := os.Stat(filepath.Join(root, "native")); err == nil && st.IsDir() {
-		for _, abs := range goFiles(t, filepath.Join(root, "native")) {
+	// frozen-native/ 是唯一的外部例外。强制其外部 import 停留在允许列表中的
+	// 单一模块内，且没有 cgo。它有自己的 go.mod，因此不影响主模块的
+	// stdlib-only 约束——那正是冻结它的收益之一。
+	if st, err := os.Stat(filepath.Join(root, frozenNativeDir)); err == nil && st.IsDir() {
+		for _, abs := range goFiles(t, filepath.Join(root, frozenNativeDir)) {
 			rel := relSlash(t, root, abs)
 			fset := token.NewFileSet()
 			file, err := parser.ParseFile(fset, abs, nil, parser.ImportsOnly)
@@ -117,7 +162,7 @@ func TestInternalDependencyRules(t *testing.T) {
 					t.Errorf("%s imports forbidden %q (rule: no cgo anywhere; everything must cross-compile)", rel, imp)
 				}
 				if isExternal(imp) && imp != allowedExternalModule && !strings.HasPrefix(imp, allowedExternalModule+"/") {
-					t.Errorf("%s imports forbidden %q (rule: the only external module allowed in native/ is %q)",
+					t.Errorf("%s imports forbidden %q (rule: the only external module allowed in frozen-native/ is %q)",
 						rel, imp, allowedExternalModule)
 				}
 			}
@@ -317,4 +362,55 @@ func relSlash(t *testing.T, root, path string) string {
 		t.Fatalf("rel %s: %v", path, err)
 	}
 	return filepath.ToSlash(rel)
+}
+
+// TestLayerRulesRejectKernelToFrontend 证明「内核不得 import 前端」这条规则
+// 真的在起作用，而不是因为仓库恰好没有违规而空转。没有这条自测，
+// 一条写错包路径的规则会静默变成永久绿灯。
+func TestLayerRulesRejectKernelToFrontend(t *testing.T) {
+	const mod = "example.com/argentgo"
+
+	cases := []struct {
+		pkgDir  string
+		imp     string
+		wantBad bool
+		why     string
+	}{
+		// 内核 → 前端：必须被拒。
+		{"internal/session", mod + "/internal/tui", true, "session must not import the TUI"},
+		{"internal/session", mod + "/internal/server", true, "session must not import transports"},
+		{"internal/tools", mod + "/internal/cli", true, "tools must not import the CLI"},
+		{"internal/security", mod + "/internal/app", true, "security must not import the wirer"},
+		{"internal/agent", mod + "/internal/tui", true, "agent must not import the TUI"},
+		{"internal/llm", mod + "/internal/server", true, "llm must not import transports"},
+		{"internal/config", mod + "/internal/cli", true, "config must not import the CLI"},
+		{"internal/tui", mod + "/internal/llm", true, "the TUI must not depend on the wire layer"},
+		// 子包也受同一条规则约束。
+		{"internal/session/sub", mod + "/internal/tui", true, "subpackages inherit the rule"},
+
+		// 前端 → 内核：允许（事件向外流）。
+		{"internal/tui", mod + "/internal/agent", false, "the TUI may import the kernel"},
+		{"internal/server", mod + "/internal/session", false, "transports may import the kernel"},
+		{"internal/app", mod + "/internal/session", false, "the wirer may import anything"},
+		{"internal/cli", mod + "/internal/app", false, "the CLI may import the wirer"},
+
+		// 目录边界：名字相近的包不得被误判。
+		{"internal/toolsfoo", mod + "/internal/tui", false, "prefix-adjacent packages are out of scope"},
+		{"internal/sessionx", mod + "/internal/app", false, "prefix-adjacent packages are out of scope"},
+
+		// 外部与无关 import 一律放行。
+		{"internal/session", "encoding/json", false, "stdlib is always allowed"},
+		{"internal/session", mod + "/internal/llm", false, "kernel-to-kernel edges are not layer violations"},
+	}
+
+	for _, c := range cases {
+		rule, bad := layerViolation(c.pkgDir, c.imp, mod)
+		if bad != c.wantBad {
+			t.Errorf("layerViolation(%q, %q) = (%q, %v), want bad=%v (%s)",
+				c.pkgDir, c.imp, rule, bad, c.wantBad, c.why)
+		}
+		if bad && rule == "" {
+			t.Errorf("layerViolation(%q, %q) reported a violation with no rule text", c.pkgDir, c.imp)
+		}
+	}
 }

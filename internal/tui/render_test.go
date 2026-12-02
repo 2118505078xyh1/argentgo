@@ -115,11 +115,12 @@ func TestReasoningBlockIsDimAndPrefixed(t *testing.T) {
 	m := New(Config{})
 	m.AppendReasoning("weighing options")
 	body := strings.Join(rowTexts(m.Frame(60, 24)), "\n")
-	if !strings.Contains(body, "◇ thinking") {
+	// 折叠态的形状是「◇ Thought for <duration>」，正文默认不显示。
+	if !strings.Contains(body, "◇ Thought for") {
 		t.Fatalf("reasoning status is missing:\n%s", body)
 	}
-	if !strings.Contains(body, "weighing options") {
-		t.Fatalf("reasoning text is missing:\n%s", body)
+	if strings.Contains(body, "weighing options") {
+		t.Fatalf("folded reasoning must not leak the body:\n%s", body)
 	}
 }
 

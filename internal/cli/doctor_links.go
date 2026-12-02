@@ -41,8 +41,10 @@ func runDoctorLinks(app App) int {
 
 	// 注册 docs scheme：CLI 侧用仓库 docs/ 目录（native 二进制可用 go:embed
 	// 注入自己的副本）。注册失败不影响格式校验，仅给出提示。
+	// 用 Replace 而非 Register：同一进程可能已经注册过另一份 docs handler
+	// （例如先跑过 `docs show`），而 Register 遇到重复 scheme 会报错被吞掉。
 	if h, err := uri.NewDocsHandler(os.DirFS(filepath.Join(root, "docs"))); err == nil {
-		_ = uri.RegisterDefault("docs", h)
+		_ = uri.ReplaceDefault("docs", h)
 	}
 
 	registered := make(map[string]bool)

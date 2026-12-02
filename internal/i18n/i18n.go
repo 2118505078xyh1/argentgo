@@ -167,6 +167,7 @@ var catalog = map[string]translation{
 	"tui.cmd_quit_desc":          {"leave the TUI", "退出 TUI"},
 	"tui.cmd_rename_desc":        {"rename the current session", "给当前会话改名"},
 	"tui.cmd_resume_desc":        {"resume a session", "恢复会话"},
+	"tui.cmd_find_desc":          {"search the current transcript", "在当前会话记录里搜索"},
 	"tui.cmd_session_desc":       {"open the session list", "打开会话列表"},
 	"tui.cmd_retry_desc":         {"fork the session at its latest checkpoint", "从最近检查点分叉重跑"},
 	"tui.cmd_review_desc":        {"read-only review of the dirty git tree", "只读审查未提交的工作区改动"},

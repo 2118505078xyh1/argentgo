@@ -129,3 +129,26 @@ func TestNoticeDisplayIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// TestTruncateRunesRejectsNonPositiveLimit 锁定一个会 panic 的边界：
+// runes[:max] 在 max < 0 时直接崩溃。更新通知正文来自远端发布说明，
+// 属于外部输入路径，截断函数必须对所有 limit 安全。
+func TestTruncateRunesRejectsNonPositiveLimit(t *testing.T) {
+	for _, max := range []int{0, -1, -100} {
+		got := truncateRunes("abcdef", max)
+		if got != "" {
+			t.Errorf("truncateRunes(%q, %d) = %q, want empty", "abcdef", max, got)
+		}
+	}
+	// 正向行为保持不变：短于上限原样返回，超长截断并加省略号。
+	if got := truncateRunes("abc", 10); got != "abc" {
+		t.Errorf("short text = %q, want unchanged", got)
+	}
+	if got := truncateRunes("abcdef", 3); got != "abc…" {
+		t.Errorf("long text = %q, want %q", got, "abc…")
+	}
+	// 多字节 rune 不得被切开。
+	if got := truncateRunes("中文测试内容", 2); got != "中文…" {
+		t.Errorf("CJK truncate = %q", got)
+	}
+}

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"example.com/argentgo/internal/hooks"
 	"example.com/argentgo/internal/llm"
 )
 
@@ -91,6 +90,10 @@ type runState struct {
 	// touchedPaths 收集工具触及的工作区路径，轮次边界由 Reminder 投影为嵌套指令提醒。
 	// 它在每次运行中构造一次；无嵌套指令文件时 Reminder 返回空串，注入为空操作。
 	touchedPaths *TouchedPathCollector
+	// streamedReasoning 累积本次运行已通过 reasoning hook 实时发出的推理文本。
+	// 回合末的整块 EventReasoningDelta 只补发它的剩余后缀，避免重复渲染。
+	// 每次运行新建 runState，因此无需跨轮重置。
+	streamedReasoning strings.Builder
 	// guidance 记录失败指引的去重状态；零值即可使用。只有在 guidanceDedupe
 	// opt-in 开启时才被查询，默认运行完全不触碰它。
 	guidance GuidanceState
@@ -655,7 +658,7 @@ func newRunState(opts Options, prompt string, emit func(Event)) *runState {
 		guard:              newDedupe(repeatsFor(opts)),
 		mistakes:           NewMistakeTracker(0, defaultMistakeGuidance),
 		stuck:              &StuckDetector{},
-		touchedPaths:       NewTouchedPathCollector(opts.Root),
+		touchedPaths:       NewTouchedPathCollector(opts.Root, opts.NestedHint),
 		depth:              opts.Depth,
 		bgOwner:            opts.bgOwner,
 		maxTurns:           maxTurnsFor(opts),
@@ -862,16 +865,6 @@ type HookContextQueue struct {
 	items  []string
 	seen   map[string]bool
 	nBytes int
-}
-
-// AddHookOutcomes 把一组 hook Outcome 的附加上下文按事件顺序入队。
-// 它直接读取 Outcome.AdditionalContext 字段，使 hooks 与 agent 之间的契约保持显式。
-func (q *HookContextQueue) AddHookOutcomes(outcomes []hooks.Outcome) {
-	for _, o := range outcomes {
-		if o.AdditionalContext != "" {
-			q.Add(o.AdditionalContext)
-		}
-	}
 }
 
 // Add 把一条附加上下文入队：丢弃空白与重复文本，并受条数/总字节上限约束。
@@ -1118,15 +1111,19 @@ func (s *runState) loop(ctx context.Context) (Result, error) {
 			}
 		}
 		if reply.Reasoning != "" {
-			// 推理通过 Chatter 作为一个整体块到达；单独流式输出推理的提供方在这里仍能正确渲染。
+			// 推理通过 Chatter 作为一个整体块到达。若 llm 层已通过 reasoning hook
+			// 逐片发出（正常流式路径），这里只补发剩余后缀，避免思考文本重复。
+			// 不流式（或 hook 未装）时整块发出，行为与之前一致。
 			timing := s.finishReasoning(timeSource())
-			s.emit(Event{
-				Kind:         EventReasoningDelta,
-				Turn:         turn,
-				Text:         reply.Reasoning,
-				StartedAtMS:  timing.StartedAtMS,
-				FinishedAtMS: timing.FinishedAtMS,
-			})
+			if suffix := reasoningSuffix(s.streamedReasoning.String(), reply.Reasoning); suffix != "" {
+				s.emit(Event{
+					Kind:         EventReasoningDelta,
+					Turn:         turn,
+					Text:         suffix,
+					StartedAtMS:  timing.StartedAtMS,
+					FinishedAtMS: timing.FinishedAtMS,
+				})
+			}
 		}
 		turnUsage, promptTokens := s.account(reply, promptEstimate)
 		s.promptTokens = promptTokens

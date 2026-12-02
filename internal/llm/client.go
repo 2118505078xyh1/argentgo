@@ -832,6 +832,9 @@ func (c *Client) readStream(ctx context.Context, model string, body io.Reader, o
 	// 工具增量 hook 为可选接缝：未安装时只是一次廉价的 context 查询，
 	// 后续每处上报都以 if hook != nil 守卫，不分配、不改变任何 wire 行为。
 	hook := HookFromContext(ctx)
+	// 推理增量 hook 同构：未安装时零回调，既有 wire 行为逐字节不变。
+	// 有了它，思考块才能在回答之前建立，而不是等回合末整块补发。
+	reasoningHook := ReasoningHookFromContext(ctx)
 	var text strings.Builder
 	// 推理增量按完整字符串原样追加，因此跨分块拆开的 CJK 字符
 	// 会被精确保留：不进行任何字节/字符切片。
@@ -940,8 +943,14 @@ streamLoop:
 			// OpenAI 兼容的键；若不存在则回退到备用拼写。
 			if delta := choice.Delta.ReasoningContent; delta != "" {
 				reasoning.WriteString(delta)
+				if reasoningHook != nil {
+					reasoningHook(delta)
+				}
 			} else if delta := choice.Delta.Reasoning; delta != "" {
 				reasoning.WriteString(delta)
+				if reasoningHook != nil {
+					reasoningHook(delta)
+				}
 			}
 			for _, tc := range choice.Delta.ToolCalls {
 				// 优先按 id 解析：提供方的 id 是调用的稳定标识，

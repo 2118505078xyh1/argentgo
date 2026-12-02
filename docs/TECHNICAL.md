@@ -12,7 +12,7 @@
 任意表面                          装配              循环              边界
 CLI / --serve / --rpc / acp ─┐
 全屏 TUI (internal/tui)      ├─> internal/app ─> internal/agent ─> tools / security / session
-原生 GUI (native/ → --rpc)  ┘        │              │                │
+（无头传输，非前端）           ┘        │              │                │
                                         └ 配置/provider  └ Chatter        └ JSONL 会话/审计
 ```
 
@@ -55,13 +55,12 @@ CLI / --serve / --rpc / acp ─┐
 - **TUI**（`internal/tui`）：自绘 ANSI 全屏，含 streaming transcript、markdown-lite、
   输入编辑器、审批弹窗、主题与 locale；Alt+T/B/P 分别打开任务、工作区、计划面板（Ctrl 字母与 pi 对齐）；
   不经 WebView，可在 SSH 上运行。入口 `argentgo tui`。
-- **GUI**（`native/`）：MyGo 原生聊天窗口，是唯一的桌面前端。它用 `ARGENT_EXE`
-  拉起 `argentgo.exe --rpc`，通过 stdio JSON-RPC 驱动引擎：`prompt` + `prompt/delta`
-  流式通知、`abort`、`session.list`、`session.load`。窗口由 Go 的 `ui` 包自绘，
-  无 WebView、无浏览器、无 HTTP 服务。侧栏、消息列表、工具卡片、审批、
-  Markdown 流式渲染都在原生控件里完成。
-- **入口**（`cmd/argent/gui.go`）：`argentgo gui` 解析标志、`app.Resolve` 装配引擎，
-  然后启动同目录的 `argentgo-native.exe`（GUI 子系统，无黑色控制台）。桌面只走原生窗口。
+- **传输**（`internal/server`）：`--serve`（HTTP/SSE）、`--rpc`（stdio JSON-RPC）、
+  `acp`。它们是**无头传输而非前端**，供编辑器插件、SDK、自动化脚本接入。
+- **已冻结的 GUI**（`frozen-native/`）：MyGo 原生聊天窗口，2026-11-27 冻结。
+  它是独立 module（自带 `go.mod`）并带 `//go:build frozen_native` 标签，不参与
+  主模块构建。`argentgo gui` 保留子命令但只提示已冻结。理由与恢复方式见
+  `frozen-native/FROZEN.md`。
 
 ### 配置与依赖规则
 
@@ -69,7 +68,7 @@ CLI / --serve / --rpc / acp ─┐
 `<cwd>/.argent/config.json` → `<cwd>/argent.json` → profile → `ARGENT_*` → CLI 标志。
 `-c/--config` 落在配置文件层（点分键嵌套），高于 env、低于 CLI 标志。
 
-- **stdlib only（核心包）**：核心包只用标准库；`native/` 是唯一显式依赖 mygo 的模块（`go.mod` 有对应 `require`）。
+- **全仓库 stdlib only**：`go.mod` 不得出现任何 `require`。唯一曾有的第三方依赖 mygo 随原生前端冻结到 `frozen-native/`（独立 module）。
 - **无 cgo**：`GOOS=linux go build ./...` 必须能交叉编译。
 - 只有 `internal/app` 可以 import 一切；库包可 import `internal/llm` 与标准库，
   其余依赖一律通过上面的接口注入。
@@ -102,7 +101,7 @@ CLI / --serve / --rpc / acp ─┐
 
 ### 1. 包分层与依赖规则
 
-`internal/archguard` 解析每个 `.go` 文件的 import，检查：核心只用标准库、不使用 cgo、单向分层，以及 `native/` 中唯一的第三方例外。
+`internal/archguard` 解析每个 `.go` 文件的 import，检查：全仓库只用标准库、不使用 cgo、单向分层（含「内核不得 import 前端/传输/装配」），以及 `frozen-native/` 中唯一的第三方例外。
 
 ```mermaid
 flowchart TB
@@ -110,7 +109,7 @@ flowchart TB
     CLI["cmd/argent + internal/cli<br/>flags and dispatch"]
     TUI["internal/tui<br/>ANSI full screen"]
     SRV["internal/server<br/>serve / rpc / acp"]
-    NAT["native/<br/>MyGo desktop UI<br/>ONLY third-party dep: egoist/mygo"]
+    NAT["frozen-native/<br/>frozen MyGo UI<br/>separate module, not built"]
   end
 
   subgraph wirer["Wiring — the only package allowed to import everything"]
@@ -157,7 +156,7 @@ flowchart TB
   classDef bad fill:#ffe6e6,stroke:#cc0000,color:#900;
 ```
 
-说明：`internal/tools` 永不 import `internal/agent`；`internal/agent` 永不 import `internal/app`；`internal/llm` 既不 import 循环也不 import 工具；`internal/app` 是唯一的装配器。`native/` 是唯一可以依赖 `github.com/egoist/mygo` 的模块，并且通过 stdio JSON-RPC 访问引擎，而不是链接它。
+说明：`internal/tools` 永不 import `internal/agent`；`internal/agent` 永不 import `internal/app`；`internal/llm` 既不 import 循环也不 import 工具；`internal/app` 是唯一的装配器。`frozen-native/` 是唯一可以依赖 `github.com/egoist/mygo` 的目录，且它是独立 module、不参与主模块构建。
 
 ### 2. 请求流 —— 从 prompt 到事件
 
@@ -166,7 +165,7 @@ flowchart TB
 ```mermaid
 sequenceDiagram
   participant U as User / Editor
-  participant F as cli / tui / native
+  participant F as cli / tui
   participant A as app.Execute
   participant G as agent.Runner
   participant L as llm Chatter
@@ -250,10 +249,10 @@ manager 是进程级单例（`sync.Once`），以工作区根 + 服务器名为�
 
 ```mermaid
 flowchart TB
-  SRC["source tree<br/>cmd/argent, native/<br/>stdlib core + mygo in native only"]
+  SRC["source tree<br/>cmd/argent, internal/<br/>stdlib only, zero require"]
   VER["internal/cli/cli.go<br/>Version is the single source of truth"]
   BUILD["scripts/build-release.ps1<br/>CGO_ENABLED=0, GOOS=windows,<br/>GOARCH=amd64, -trimpath"]
-  BIN["argentgo.exe (CONSOLE) + argentgo-native.exe (GUI)<br/>verify-release.ps1 断言 PE 子系统"]
+  BIN["argentgo.exe (CONSOLE)<br/>verify-release.ps1 断言 PE 子系统"]
   ZIP["argentgo_VERSION_windows_amd64.zip"]
   SUMS["checksums.txt + per-zip .sha256<br/>SHA-256"]
   PUB["scripts/publish-win.ps1<br/>clean main, consistency check, push tag"]
@@ -270,7 +269,7 @@ flowchart TB
   INST --> BIN
 ```
 
-Windows/amd64 是唯一发布的二进制目标。只有 tag 不算发布：发布脚本会等待一个同时带有 zip 和校验和清单的已发布 Release。`go install` 只产出 CLI/引擎；桌面客户端从 `./native` 构建，并与 `argentgo.exe` 打进同一个 zip。
+Windows/amd64 是唯一发布的二进制目标。只有 tag 不算发布：发布脚本会等待一个同时带有 zip 和校验和清单的已发布 Release。`go install` 产出 CLI/引擎；原生桌面客户端已冻结，不再随发布构建。
 
 ## Frontend decision
 
@@ -281,7 +280,7 @@ Windows/amd64 是唯一发布的二进制目标。只有 tag 不算发布：发�
 | 端 | 方案 | 状态 |
 |---|---|---|
 | 终端 | CLI 一次性运行 + `internal/tui` 自绘 ANSI 全屏；无 WebView，可跑 SSH | 已落地 |
-| 图形 | **MyGo 原生 UI**（`native/`），通过 `--rpc` 驱动 `argentgo.exe` 引擎 | 唯一桌面前端 |
+| 图形 | **无**（TUI 是唯一前端；`--serve`/`--rpc` 供外部接 GUI） | 原生前端已冻结 |
 
 没有 WebView、没有浏览器、没有 HTTP+SSE 桌面桥、没有 SolidJS 前端。`ui/`、`internal/gui/`、
 `internal/launcher/` 均已移除。
@@ -293,11 +292,11 @@ Windows/amd64 是唯一发布的二进制目标。只有 tag 不算发布：发�
 - **`argentgo.exe`** — CLI、TUI 和 agent 引擎。`--rpc` 在 stdio 上提供换行分隔的
   JSON-RPC（`prompt` + `prompt/delta` 流式通知、`abort`、`session.list`、`session.load`）。
   核心包仍**只用标准库**。
-- **`argentgo-native.exe`** — MyGo 原生聊天窗口（`native/`）。启动时用 `ARGENT_EXE`
+- **`argentgo-native.exe`**（已冻结，不再发布）— MyGo 原生聊天窗口。启动时用 `ARGENT_EXE`
   指向的引擎二进制拉起 `--rpc` 子进程，把用户输入作为 prompt 发出，把 delta
   通过 `Window.Update` 流式渲染。它只在桌面壳这一层依赖 `github.com/egoist/mygo`。
 
-`argentgo gui` 在 Windows 上启动同目录的 `argentgo-native.exe`；`ARGENT_CWD` 指定工作区。
+`argentgo gui` 保留子命令但只提示原生前端已冻结；`ARGENT_CWD` 指定工作区。
 
 ### 为什么是原生
 
@@ -307,7 +306,7 @@ Windows/amd64 是唯一发布的二进制目标。只有 tag 不算发布：发�
   工具卡片、审批条、输入框、Markdown 流式回复都由原生控件实现。
 - 引擎边界是已有的 `--rpc` 传输，不新增依赖、不改核心，核心保持 stdlib-only。
 
-### 原生前端能力（`native/`）
+### 原生前端能力（`frozen-native/`，已冻结）
 
 - 侧栏：品牌、导航网格、会话搜索与列表、状态栏。
 - 聊天：`ui.List` + follow-end，欢迎态，用户气泡，工具状态卡片，
@@ -319,7 +318,7 @@ Windows/amd64 是唯一发布的二进制目标。只有 tag 不算发布：发�
 ### 依赖约束
 
 - 核心包（`internal/{agent,session,llm,tools,security,...}`）零第三方依赖。
-- 桌面壳 `native/` 使用 MyGo（v0.x），这是唯一的第三方 Go 依赖，用于换取
+- 桌面壳 `frozen-native/` 使用 MyGo（v0.x），这是唯一的第三方 Go 依赖，用于换取
   原生渲染与低内存。
 
 ### 文档
@@ -510,7 +509,7 @@ prompt 请求体可以是纯文本、`{"text":"..."}`、`{"prompt":"..."}` 或 `
 
 #### 2.2 `--rpc` —— 换行分隔的 JSON-RPC 2.0（stdio）
 
-`RunRPC` 从 stdin 每行读一个 JSON 对象，向 stdout 每行写一个；诊断信息走 stderr。`native/` 只通过这个传输驱动引擎（`native/bridge.go` 拉起 `argentgo --rpc`）。
+`RunRPC` 从 stdin 每行读一个 JSON 对象，向 stdout 每行写一个；诊断信息走 stderr。冻结的原生前端曾只通过这个传输驱动引擎（`frozen-native/bridge.go` 拉起 `argentgo --rpc`）。
 
 | 方法 | 参数 | 结果 |
 |---|---|---|
@@ -810,7 +809,7 @@ policy update completion replay bug config tui workflow telemetry attach logs fo
 | hooks 运行时派发 | `internal/app/hooks.go` | done：7 事件接入真实 run，exit-2 阻断工具 |
 | MCP per-server 权限 | `internal/mcp` | done：enabled/readOnly/allowedTools/deniedTools |
 | TUI tasks/workspace/plan 面板 | `internal/tui` | done：Alt+T/B/P（Ctrl 留给 pi 一致键位） |
-| 桌面壳（原生） | `native/`（MyGo） | done：纯 Go 原生 UI，经 `--rpc` 驱动引擎，无 WebView |
+| 桌面壳（原生） | `frozen-native/`（MyGo） | 已冻结：独立 module，不参与构建 |
 
 ### 验收规则（不靠文档靠测试）
 

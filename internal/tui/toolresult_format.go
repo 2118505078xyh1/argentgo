@@ -18,6 +18,14 @@ import (
 // 而无需触碰渲染器。
 var StructuredToolResults = false
 
+// ToolOutputHighlight 让工具输出预览按行做着色：错误、警告、成功
+// 与差异行分别取调色板里已有的角色，普通行保持原样式。
+//
+// 默认开启——它只对能明确识别的行生效，其余行逐字节不变，
+// 因此没有误判风险。保留为包变量，便于测试断言关闭时
+// 渲染路径完全回到未着色版本。
+var ToolOutputHighlight = true
+
 // structuredOutputLines 通过 formatToolResultContent 渲染工具结果。
 // 该格式化器已经限制行数并追加自己的 "… N more lines"
 // 标记，因此该辅助函数只应用视觉前缀和样式，绝不

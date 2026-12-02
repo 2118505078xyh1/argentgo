@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"example.com/argentgo/internal/llm"
+	"example.com/argentgo/internal/redact"
 )
 
 // MarkDirty 记录已渲染内容发生变化、下一帧必须
@@ -350,7 +350,7 @@ func errorText(locale string, err error) string {
 	// 回合结束的错误可能仍携带原始 provider 消息（agent 也
 	// 会发布清洗后的 EventError）。清洗、折叠为一行并限制长度，使
 	// 凭据或多行转储无法泄漏进记录或将其撑宽。
-	detail := Truncate(collapseSpace(llm.RedactText(err.Error())), maxStreamErrorDetail)
+	detail := Truncate(collapseSpace(redact.Text(err.Error())), maxStreamErrorDetail)
 	return text(locale, "error") + ": " + detail
 }
 
